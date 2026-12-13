@@ -69,6 +69,14 @@ XmlNode buildVectorRenderer(const Style &style, GeometryKind geometryKind);
 /** Construye un `<labeling type="simple">` con el subconjunto de MiniGIS. */
 XmlNode buildLabeling(const LabelStyle &style, bool geographicCrs);
 
+/**
+ * Guarda en `<customproperties>` los ajustes de etiqueta que QGIS no modela
+ * (`MiniGIS/labelMinimumDistance`, `MiniGIS/labelDiscardDuplicates`). Es la
+ * contrapartida de `readLabelStyle`: sin esto, cambiar esos dos valores no se
+ * podia guardar en el proyecto.
+ */
+void writeLabelCustomProperties(XmlNode *maplayer, const LabelStyle &style);
+
 /** Construye un `<rasterrenderer>` multibanda o de banda unica gris. */
 XmlNode buildRasterRenderer(const RasterStyle &style);
 

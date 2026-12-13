@@ -555,6 +555,7 @@ XmlNode buildMaplayer(const ProjectLayer &layer, const QString &targetDirectory,
     node.removeChild(QStringLiteral("labeling"));
     if (layer.labels.enabled)
       node.appendChild(qgis::buildLabeling(layer.labels, geographicCrs));
+    qgis::writeLabelCustomProperties(&node, layer.labels);
   }
   else
   {
@@ -683,6 +684,7 @@ void applySnapshotToDocument(XmlNode *document, const ProjectSnapshot &snapshot,
         replaceChildNode(maplayer, QStringLiteral("labeling"), qgis::buildLabeling(layer.labels, geographicCrs));
       else
         maplayer->removeChild(QStringLiteral("labeling"));
+      qgis::writeLabelCustomProperties(maplayer, layer.labels);
     }
   }
 }
@@ -1358,10 +1360,9 @@ QByteArray projectSnapshotSignature(const ProjectSnapshot &snapshot)
              .arg(layer.style.opacity)
              .arg(layer.style.fillEnabled ? QStringLiteral("1") : QStringLiteral("0")));
     // Todos los campos que la simbologia de etiquetas GUARDA (ver
-    // `qgis::buildLabeling` y `sameLabels`). Si falta uno, cambiarlo no marca el
-    // proyecto como modificado, no se avisa al cerrar y la edicion se pierde.
-    // `minimumDistance` y `discardDuplicates` no entran: se leen del proyecto
-    // pero hoy no se escriben, y marcarlos dejaria el proyecto sucio para siempre.
+    // `qgis::buildLabeling`, `qgis::writeLabelCustomProperties` y
+    // `sameLabels`). Si falta uno, cambiarlo no marca el proyecto como
+    // modificado, no se avisa al cerrar y la edicion se pierde.
     const QStringList labels {
       layer.labels.enabled ? QStringLiteral("1") : QStringLiteral("0"),
       layer.labels.fields.join(QLatin1Char(',')),
@@ -1381,7 +1382,9 @@ QByteArray projectSnapshotSignature(const ProjectSnapshot &snapshot)
       QString::number(layer.labels.offsetX, 'g', 17),
       QString::number(layer.labels.offsetY, 'g', 17),
       QString::number(layer.labels.maximumLabels),
+      QString::number(layer.labels.minimumDistance, 'g', 17),
       QString::number(layer.labels.minimumFeatureSize, 'g', 17),
+      layer.labels.discardDuplicates ? QStringLiteral("1") : QStringLiteral("0"),
       QString::number(layer.labels.priority)};
     append(QStringLiteral("labels=") + labels.join(QLatin1Char('|')));
   }

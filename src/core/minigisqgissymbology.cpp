@@ -495,6 +495,32 @@ bool readLabelStyle(const XmlNode &maplayer, bool geographicCrs, LabelStyle *sty
   result.enabled = false;
   result.fields.clear();
 
+  // Ajustes propios que QGIS no modela; se guardan en customproperties (ver
+  // `writeLabelCustomProperties`). Se leen SIEMPRE, tambien con las etiquetas
+  // apagadas: asi apagarlas y volver a encenderlas no pierde los valores y la
+  // firma del proyecto ("modificado") es estable al guardar.
+  if (const XmlNode *customProperties = maplayer.child(QStringLiteral("customproperties")))
+  {
+    for (const XmlNode *map : customProperties->childrenNamed(QStringLiteral("Option")))
+    {
+      for (const XmlNode *option : map->childrenNamed(QStringLiteral("Option")))
+      {
+        const QString name = option->attribute(QStringLiteral("name"));
+        const QString value = option->attribute(QStringLiteral("value"));
+        if (name == QStringLiteral("MiniGIS/labelMinimumDistance"))
+        {
+          double distance = result.minimumDistance;
+          if (readDouble(value, &distance))
+            result.minimumDistance = distance;
+        }
+        else if (name == QStringLiteral("MiniGIS/labelDiscardDuplicates"))
+        {
+          result.discardDuplicates = value != QStringLiteral("0");
+        }
+      }
+    }
+  }
+
   const QString labelsEnabled = maplayer.attribute(QStringLiteral("labelsEnabled"), QStringLiteral("0"));
   if (labelsEnabled != QStringLiteral("1") && labelsEnabled.compare(QStringLiteral("true"), Qt::CaseInsensitive) != 0)
   {
@@ -633,27 +659,6 @@ bool readLabelStyle(const XmlNode &maplayer, bool geographicCrs, LabelStyle *sty
 
   // Ajustes propios que QGIS no modela; se guardan en customproperties para no
   // perderlos al reabrir el proyecto en MiniGIS.
-  if (const XmlNode *customProperties = maplayer.child(QStringLiteral("customproperties")))
-  {
-    for (const XmlNode *map : customProperties->childrenNamed(QStringLiteral("Option")))
-    {
-      for (const XmlNode *option : map->childrenNamed(QStringLiteral("Option")))
-      {
-        const QString name = option->attribute(QStringLiteral("name"));
-        const QString value = option->attribute(QStringLiteral("value"));
-        if (name == QStringLiteral("MiniGIS/labelMinimumDistance"))
-        {
-          double distance = result.minimumDistance;
-          if (readDouble(value, &distance))
-            result.minimumDistance = distance;
-        }
-        else if (name == QStringLiteral("MiniGIS/labelDiscardDuplicates"))
-        {
-          result.discardDuplicates = value != QStringLiteral("0");
-        }
-      }
-    }
-  }
 
   *style = result;
   return true;
@@ -951,6 +956,45 @@ XmlNode buildLabeling(const LabelStyle &style, bool geographicCrs)
 
   labeling.appendChild(settings);
   return labeling;
+}
+
+void writeLabelCustomProperties(XmlNode *maplayer, const LabelStyle &style)
+{
+  if (!maplayer)
+    return;
+
+  XmlNode *properties = maplayer->child(QStringLiteral("customproperties"));
+  if (!properties)
+    properties = maplayer->appendChild(XmlNode(QStringLiteral("customproperties")));
+
+  // QGIS guarda las opciones de la capa en un unico <Option type="Map">. Se usa
+  // ese para no perder las opciones ajenas y, si el documento no lo trae, se
+  // crea. Es la forma que lee `readLabelStyle`.
+  const QVector<XmlNode *> maps = properties->childrenNamed(QStringLiteral("Option"));
+  XmlNode *map = maps.isEmpty() ? nullptr : maps.first();
+  if (!map)
+  {
+    XmlNode created(QStringLiteral("Option"));
+    created.setAttribute(QStringLiteral("type"), QStringLiteral("Map"));
+    map = properties->appendChild(created);
+  }
+
+  // Actualiza si ya existe (guardar dos veces no duplica) y crea si no.
+  const auto setOption = [map](const QString &name, const QString &value) {
+    for (XmlNode *option : map->childrenNamed(QStringLiteral("Option")))
+    {
+      if (option->attribute(QStringLiteral("name")) == name)
+      {
+        option->setAttribute(QStringLiteral("value"), value);
+        return;
+      }
+    }
+    map->appendChild(makeOption(name, value));
+  };
+
+  setOption(QStringLiteral("MiniGIS/labelMinimumDistance"), number(style.minimumDistance));
+  setOption(QStringLiteral("MiniGIS/labelDiscardDuplicates"),
+            style.discardDuplicates ? QStringLiteral("1") : QStringLiteral("0"));
 }
 
 XmlNode buildRasterRenderer(const RasterStyle &style)

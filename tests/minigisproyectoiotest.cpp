@@ -139,6 +139,9 @@ int main(int argc, char *argv[])
       layer.labels.fields = QStringList {QStringLiteral("name"), QStringLiteral("country")};
       layer.labels.fontSize = 12.0;
       layer.labels.haloEnabled = false;
+      // Ajustes propios de MiniGIS: van en <customproperties>, no en <labeling>.
+      layer.labels.minimumDistance = 42.0;
+      layer.labels.discardDuplicates = false;
     }
     else if (layer.name == QStringLiteral("orto"))
     {
@@ -165,6 +168,10 @@ int main(int argc, char *argv[])
   added.geometryName = QStringLiteral("MultiPolygon");
   added.crsEpsg = 25830;
   added.style = Style::defaultForKind(GeometryKind::Polygon, 1);
+  // Capa nueva con etiquetas apagadas: el escritor tiene que guardar los ajustes
+  // propios igualmente, y el lector recuperarlos aunque esten apagadas.
+  added.labels.enabled = false;
+  added.labels.minimumDistance = 33.0;
   snapshot.layers.append(added);
 
   if (!loadedProject->save(modifiedTarget, snapshot, &error))
@@ -194,7 +201,9 @@ int main(int argc, char *argv[])
       citiesOk = layer.labels.enabled && layer.labels.fields.size() == 2
                  && layer.labels.fields.at(0) == QStringLiteral("name")
                  && layer.labels.fields.at(1) == QStringLiteral("country")
-                 && std::abs(layer.labels.fontSize - 12.0) < 1e-9 && !layer.labels.haloEnabled;
+                 && std::abs(layer.labels.fontSize - 12.0) < 1e-9 && !layer.labels.haloEnabled
+                 && std::abs(layer.labels.minimumDistance - 42.0) < 1e-9
+                 && !layer.labels.discardDuplicates;
     }
     else if (layer.name == QStringLiteral("orto"))
     {
@@ -202,7 +211,8 @@ int main(int argc, char *argv[])
     }
     else if (layer.name == QStringLiteral("parcels_utm30"))
     {
-      addedOk = !layer.id.isEmpty();
+      addedOk = !layer.id.isEmpty() && !layer.labels.enabled
+                && std::abs(layer.labels.minimumDistance - 33.0) < 1e-9;
     }
     else if (layer.name == QStringLiteral("parcels_categorizado"))
     {
@@ -273,6 +283,8 @@ int main(int argc, char *argv[])
       {"placement", [](LabelStyle &s) { s.placement = LabelStyle::Placement::Line; }},
       {"maximumLabels", [](LabelStyle &s) { s.maximumLabels = 1; }},
       {"minimumFeatureSize", [](LabelStyle &s) { s.minimumFeatureSize = 0.0; }},
+      {"minimumDistance", [](LabelStyle &s) { s.minimumDistance = 42.0; }},
+      {"discardDuplicates", [](LabelStyle &s) { s.discardDuplicates = false; }},
     };
     for (const Change &change : changes)
     {
