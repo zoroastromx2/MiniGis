@@ -205,7 +205,6 @@ void LabelRenderer::CollisionGrid::insert(const QRectF &rect)
 void LabelRenderer::clearCache()
 {
   mTextCache.clear();
-  mTextCacheKey = 0;
 }
 
 bool LabelRenderer::anchorFor(const Layer &layer, uint32_t feature, QPointF &mapAnchor,
@@ -302,14 +301,12 @@ bool LabelRenderer::anchorFor(const Layer &layer, uint32_t feature, QPointF &map
 QString LabelRenderer::textFor(const Layer &layer, qint64 row, const QVector<int> &fieldIndices,
                                quint64 cacheKey)
 {
-  // La cache se invalida sola cuando cambian la capa, los campos o el separador.
-  if (mTextCacheKey != cacheKey)
-  {
-    mTextCache.clear();
-    mTextCacheKey = cacheKey;
-  }
-
-  const auto cached = mTextCache.constFind(row);
+  // La clave lleva la configuracion (que incluye la capa) ademas de la fila. Antes
+  // la cache se vaciaba cada vez que cambiaba la configuracion, y como cambia al
+  // pasar de una capa a otra, con dos capas etiquetadas no habia ni un acierto:
+  // los atributos se releian en cada cuadro.
+  const QPair<quint64, qint64> key(cacheKey, row);
+  const auto cached = mTextCache.constFind(key);
   if (cached != mTextCache.constEnd())
   {
     ++mStats.cacheHits;
@@ -341,7 +338,7 @@ QString LabelRenderer::textFor(const Layer &layer, qint64 row, const QVector<int
   if (mTextCache.size() >= kTextCacheLimit)
     mTextCache.clear();
 
-  mTextCache.insert(row, text);
+  mTextCache.insert(key, text);
   return text;
 }
 
@@ -436,11 +433,13 @@ void LabelRenderer::paint(QPainter &painter, const std::vector<Layer> &layers,
     const qint64 limit = style.maximumLabels > 0 ? style.maximumLabels : static_cast<qint64>(mCandidates.size());
     const qint64 readLimit = limit * kValueReadsPerLabel;
     qint64 valueReadsBefore = mStats.valueReads;
+    // El limite es POR CAPA: `mStats.placed` acumula todas las capas del cuadro.
+    const qint64 placedBefore = mStats.placed;
     QSet<QString> placedTexts;
 
     for (const uint32_t feature : mCandidates)
     {
-      if (mStats.placed >= limit)
+      if (mStats.placed - placedBefore >= limit)
         break;
 
       if (mStats.valueReads - valueReadsBefore >= readLimit)

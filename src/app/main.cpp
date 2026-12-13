@@ -1938,6 +1938,40 @@ int checkLabels(const QStringList &layerPaths, const QSize &size, bool asJson)
     }
   }
 
+  // 13) El limite de etiquetas y la cache de textos son POR CAPA. Se usa la misma
+  //     capa dos veces (dos entradas en el lienzo): con limite 1 cada una debe
+  //     colocar la suya y la segunda pasada debe salir de la cache. Antes el
+  //     contador no se reiniciaba (la segunda capa se quedaba sin etiquetas) y la
+  //     cache se vaciaba al cambiar de capa (se releian los atributos cada cuadro).
+  {
+    MapCanvas pairCanvas;
+    pairCanvas.setDestinationEpsg(4326);
+    pairCanvas.resize(size);
+    pairCanvas.addLayer(layer, true, true);
+    pairCanvas.addLayer(layer, false, true);
+
+    LabelStyle pairStyle = base;
+    pairStyle.maximumLabels = 1;
+    pairStyle.minimumDistance = 0.0;
+    pairStyle.discardDuplicates = false;
+    layer->setLabelStyle(pairStyle);
+    pairCanvas.refreshMap();
+
+    pairCanvas.renderToImage(size, false);
+    const LabelRenderer::FrameStats pairFirst = pairCanvas.labelFrameStats();
+    check(QStringLiteral("el limite de etiquetas es por capa"),
+          pairFirst.layers == 2 && pairFirst.placed == 2,
+          QStringLiteral("%1 etiquetas en %2 capas con limite 1").arg(pairFirst.placed).arg(pairFirst.layers));
+
+    pairCanvas.renderToImage(size, false);
+    const LabelRenderer::FrameStats pairSecond = pairCanvas.labelFrameStats();
+    check(QStringLiteral("la cache de textos sobrevive al cambiar de capa"),
+          pairSecond.valueReads == 0 && pairSecond.cacheHits >= 2,
+          QStringLiteral("%1 lecturas y %2 aciertos con dos capas")
+            .arg(pairSecond.valueReads)
+            .arg(pairSecond.cacheHits));
+  }
+
   if (asJson)
   {
     QJsonObject root;

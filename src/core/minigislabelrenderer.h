@@ -113,8 +113,8 @@ private:
 
   FrameStats mStats;
   CollisionGrid mGrid;
-  QHash<qint64, QString> mTextCache;
-  quint64 mTextCacheKey = 0;
+  /** Texto de cada elemento entre cuadros: clave (configuracion, fila). */
+  QHash<QPair<quint64, qint64>, QString> mTextCache;
   quint64 mFieldCacheKey = 0;
   QVector<int> mFieldIndices;
   /** Elementos visibles del cuadro (consulta al R-tree), reutilizado entre capas. */

@@ -329,6 +329,12 @@ elseif(MODE STREQUAL "check-labels")
     if(NOT _out MATCHES "paneo con etiquetas")
       message(FATAL_ERROR "La comprobacion de paneo con etiquetas no se ejecuto:\n${_out}")
     endif()
+    foreach(_key IN ITEMS "el limite de etiquetas es por capa"
+                          "la cache de textos sobrevive al cambiar de capa")
+      if(NOT _out MATCHES "${_key}")
+        message(FATAL_ERROR "La comprobacion «${_key}» no se ejecuto:\n${_out}")
+      endif()
+    endforeach()
     message(STATUS "minigis --check-labels OK")
   endif()
 
