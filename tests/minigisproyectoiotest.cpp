@@ -242,6 +242,49 @@ int main(int argc, char *argv[])
   if (addedCount != 1)
     return fail(QStringLiteral("El segundo guardado duplico la capa nueva (%1 copias)").arg(addedCount));
 
+  // La firma decide si el proyecto esta "modificado". Tiene que notar TODO lo
+  // que se guarda de las etiquetas: si falta un campo, cambiarlo no avisa al
+  // cerrar y la edicion se pierde sin decir nada.
+  {
+    ProjectSnapshot base;
+    ProjectLayer layer;
+    layer.id = QStringLiteral("capa");
+    layer.type = ProjectLayer::Type::Vector;
+    layer.name = QStringLiteral("capa");
+    layer.labels.enabled = true;
+    layer.labels.fields = QStringList {QStringLiteral("name")};
+    base.layers.append(layer);
+
+    const QByteArray signature = projectSnapshotSignature(base);
+
+    struct Change
+    {
+      const char *name;
+      void (*apply)(LabelStyle &);
+    };
+    const Change changes[] = {
+      {"separator", [](LabelStyle &s) { s.separator = QStringLiteral(" / "); }},
+      {"sizeMode", [](LabelStyle &s) { s.sizeMode = LabelStyle::SizeMode::MapUnits; }},
+      {"fontFamily", [](LabelStyle &s) { s.fontFamily = QStringLiteral("Arial"); }},
+      {"bold", [](LabelStyle &s) { s.bold = true; }},
+      {"italic", [](LabelStyle &s) { s.italic = true; }},
+      {"haloEnabled", [](LabelStyle &s) { s.haloEnabled = false; }},
+      {"haloColor", [](LabelStyle &s) { s.haloColor = QColor(1, 2, 3); }},
+      {"placement", [](LabelStyle &s) { s.placement = LabelStyle::Placement::Line; }},
+      {"maximumLabels", [](LabelStyle &s) { s.maximumLabels = 1; }},
+      {"minimumFeatureSize", [](LabelStyle &s) { s.minimumFeatureSize = 0.0; }},
+    };
+    for (const Change &change : changes)
+    {
+      ProjectSnapshot changed = base;
+      change.apply(changed.layers[0].labels);
+      if (projectSnapshotSignature(changed) == signature)
+        return fail(QStringLiteral("La firma no nota el cambio de etiquetas «%1»")
+                      .arg(QString::fromLatin1(change.name)));
+    }
+    std::printf("[OK] la firma detecta todos los cambios de etiquetas\n");
+  }
+
   // Save-As a otra carpeta: la ruta se reescribe, pero las claves del datasource
   // (`|layername=`, `|geometrytype=`...) tienen que sobrevivir. Sin ellas el
   // proyecto reabre la primera capa del archivo en vez de la que declara.
@@ -250,6 +293,16 @@ int main(int argc, char *argv[])
     QTemporaryDir destination;
     if (!origin.isValid() || !destination.isValid())
       return fail(QStringLiteral("No hay carpeta temporal para la prueba de Save As"));
+
+    // Un `|` en el nombre del archivo (legal en Linux) no puede cortar la ruta:
+    // las claves empiezan en `|layername=`, no en el primer `|`.
+    const ProjectDatasource piped =
+      parseProjectDatasource(QStringLiteral("../datos/ca|pa.gpkg|layername=parcels"), origin.path());
+    if (!piped.valid || !piped.absolutePath.endsWith(QStringLiteral("datos/ca|pa.gpkg")))
+      return fail(QStringLiteral("La ruta con «|» se corto: %1").arg(piped.absolutePath));
+    if (piped.layerName != QStringLiteral("parcels")
+        || piped.suffix != QStringLiteral("|layername=parcels"))
+      return fail(QStringLiteral("Las claves del datasource con «|» se perdieron: %1").arg(piped.suffix));
 
     const QString projectPath = origin.filePath(QStringLiteral("proyecto.qgs"));
     QFile projectFile(projectPath);

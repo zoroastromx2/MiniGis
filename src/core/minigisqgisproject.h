@@ -21,18 +21,28 @@ namespace minigis
 struct ProjectDatasource
 {
   bool valid = false;
-  /** Ruta tal cual, sin `file://` ni claves `|...`. */
+  /** Ruta tal cual, sin `file://` ni claves `|...`. Puede contener `|`. */
   QString rawPath;
   /** Ruta absoluta resuelta respecto al directorio del proyecto. */
   QString absolutePath;
   /** Nombre de capa pedido con `|layername=`; vacio si el archivo tiene una. */
   QString layerName;
+  /**
+   * Claves que siguen a la ruta, con su `|` inicial y tal cual estaban
+   * (`|layername=x|geometrytype=Polygon`). Vacio si el datasource es solo la
+   * ruta. Se usa al reescribir la ruta para no perder ninguna.
+   */
+  QString suffix;
 };
 
 /**
  * Resuelve `ruta`, `ruta|layername=nombre` o `file://...` respecto al
  * directorio del proyecto. Las claves que MiniGIS no entiende (`|geometrytype=`,
- * `|uniqueid=`...) se ignoran.
+ * `|uniqueid=`...) se ignoran, pero se conservan en `suffix`.
+ *
+ * La ruta puede contener `|` (un nombre de archivo en Linux): las claves
+ * empiezan en el primer segmento que es una clave conocida de OGR/QGIS, no en el
+ * primer `|`.
  */
 ProjectDatasource parseProjectDatasource(const QString &datasource, const QString &projectDirectory);
 

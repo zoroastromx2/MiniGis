@@ -689,6 +689,36 @@ void applySnapshotToDocument(XmlNode *document, const ProjectSnapshot &snapshot,
 
 } // namespace
 
+namespace
+{
+
+/**
+ * Claves que OGR y QGIS ponen detras de la ruta de un datasource
+ * (`ruta|clave=valor`). Sirven para saber donde ACABA la ruta: un `|` dentro del
+ * nombre del archivo (legal en Linux) no debe cortarla, y una clave desconocida
+ * tampoco debe colarse como parte de la ruta.
+ */
+bool isDatasourceOptionKey(const QString &key)
+{
+  static const QStringList keys {
+    QStringLiteral("layername"),   QStringLiteral("layer"),      QStringLiteral("subset"),
+    QStringLiteral("geometrytype"), QStringLiteral("nogeomtype"), QStringLiteral("sql"),
+    QStringLiteral("dialect"),     QStringLiteral("uid"),        QStringLiteral("uniqueid"),
+    QStringLiteral("exposedfields"), QStringLiteral("columns"),  QStringLiteral("where"),
+    QStringLiteral("table"),       QStringLiteral("schema"),     QStringLiteral("schemas")};
+  return keys.contains(key, Qt::CaseInsensitive);
+}
+
+/** Clave de un segmento `clave=valor`; vacia si el segmento no tiene esa forma. */
+QString optionKey(const QString &segment)
+{
+  const QString text = segment.trimmed();
+  const int equals = text.indexOf(QLatin1Char('='));
+  return equals > 0 ? text.left(equals).trimmed() : QString();
+}
+
+} // namespace
+
 ProjectDatasource parseProjectDatasource(const QString &datasource, const QString &projectDirectory)
 {
   ProjectDatasource result;
@@ -706,11 +736,18 @@ ProjectDatasource parseProjectDatasource(const QString &datasource, const QStrin
   }
 
   const QStringList parts = text.split(QLatin1Char('|'));
-  const QString rawPath = parts.first().trimmed();
+
+  // Las claves empiezan en el primer segmento que es una clave conocida. Todo lo
+  // anterior es ruta, aunque lleve `|` (nombre de archivo en Linux).
+  int firstOption = 1;
+  while (firstOption < parts.size() && !isDatasourceOptionKey(optionKey(parts.at(firstOption))))
+    ++firstOption;
+
+  const QString rawPath = parts.mid(0, firstOption).join(QLatin1Char('|')).trimmed();
   if (rawPath.isEmpty())
     return result;
 
-  for (int index = 1; index < parts.size(); ++index)
+  for (int index = firstOption; index < parts.size(); ++index)
   {
     const QString keyValue = parts.at(index).trimmed();
     const int equals = keyValue.indexOf(QLatin1Char('='));
@@ -720,6 +757,10 @@ ProjectDatasource parseProjectDatasource(const QString &datasource, const QStrin
     if (key.compare(QStringLiteral("layername"), Qt::CaseInsensitive) == 0)
       result.layerName = QUrl::fromPercentEncoding(keyValue.mid(equals + 1).toUtf8());
   }
+
+  result.suffix = firstOption < parts.size()
+                    ? QStringLiteral("|") + parts.mid(firstOption).join(QLatin1Char('|'))
+                    : QString();
 
   QString resolved;
   if (QFileInfo(rawPath).isAbsolute())
@@ -1066,18 +1107,14 @@ void QgisProject::rewriteDatasources(XmlNode *document, const QString &oldDirect
       if (!idNode || !datasourceNode)
         continue;
 
-      const QString original = datasourceNode->text().trimmed();
-      const ProjectDatasource datasource = parseProjectDatasource(original, oldDirectory);
+      const ProjectDatasource datasource = parseProjectDatasource(datasourceNode->text(), oldDirectory);
       if (!datasource.valid)
         continue;
 
-      // Solo cambia la RUTA. El resto de la cadena (`|layername=`, `|subset=`,
-      // `|geometrytype=`...) se copia tal cual: si se perdiera, al reabrir el
-      // proyecto se abriria la primera capa del archivo y no la que declara.
-      const int suffixStart = original.indexOf(QLatin1Char('|'));
-      const QString suffix = suffixStart >= 0 ? original.mid(suffixStart) : QString();
-
-      const QString rewritten = relativeDatasource(datasource.absolutePath, newDirectory) + suffix;
+      // Solo cambia la RUTA. Las claves (`|layername=`, `|subset=`...) las separa
+      // el parser y se copian tal cual: si se perdieran, al reabrir el proyecto
+      // se abriria la primera capa del archivo y no la que declara.
+      const QString rewritten = relativeDatasource(datasource.absolutePath, newDirectory) + datasource.suffix;
       datasourceNode->setText(rewritten);
       newDatasourceById.insert(idNode->text().trimmed(), rewritten);
     }
@@ -1320,18 +1357,33 @@ QByteArray projectSnapshotSignature(const ProjectSnapshot &snapshot)
                   QString::number(layer.style.pointSize, 'g', 17))
              .arg(layer.style.opacity)
              .arg(layer.style.fillEnabled ? QStringLiteral("1") : QStringLiteral("0")));
-    QString labelsSignature = QStringLiteral("labels=%1|%2|%3|%4|%5|%6|%7|%8|%9")
-                                .arg(layer.labels.enabled ? QStringLiteral("1") : QStringLiteral("0"),
-                                     layer.labels.fields.join(QLatin1Char(',')),
-                                     QString::number(layer.labels.fontSize, 'g', 17),
-                                     layer.labels.color.name(QColor::HexArgb),
-                                     QString::number(layer.labels.haloWidth, 'g', 17),
-                                     QString::number(layer.labels.minimumScale, 'g', 17),
-                                     QString::number(layer.labels.maximumScale, 'g', 17),
-                                     QString::number(layer.labels.offsetX, 'g', 17),
-                                     QString::number(layer.labels.offsetY, 'g', 17));
-    labelsSignature += QStringLiteral("|%1").arg(layer.labels.priority);
-    append(labelsSignature);
+    // Todos los campos que la simbologia de etiquetas GUARDA (ver
+    // `qgis::buildLabeling` y `sameLabels`). Si falta uno, cambiarlo no marca el
+    // proyecto como modificado, no se avisa al cerrar y la edicion se pierde.
+    // `minimumDistance` y `discardDuplicates` no entran: se leen del proyecto
+    // pero hoy no se escriben, y marcarlos dejaria el proyecto sucio para siempre.
+    const QStringList labels {
+      layer.labels.enabled ? QStringLiteral("1") : QStringLiteral("0"),
+      layer.labels.fields.join(QLatin1Char(',')),
+      layer.labels.separator,
+      QString::number(static_cast<int>(layer.labels.sizeMode)),
+      layer.labels.fontFamily,
+      QString::number(layer.labels.fontSize, 'g', 17),
+      layer.labels.bold ? QStringLiteral("1") : QStringLiteral("0"),
+      layer.labels.italic ? QStringLiteral("1") : QStringLiteral("0"),
+      layer.labels.color.name(QColor::HexArgb),
+      layer.labels.haloEnabled ? QStringLiteral("1") : QStringLiteral("0"),
+      layer.labels.haloColor.name(QColor::HexArgb),
+      QString::number(layer.labels.haloWidth, 'g', 17),
+      QString::number(layer.labels.minimumScale, 'g', 17),
+      QString::number(layer.labels.maximumScale, 'g', 17),
+      QString::number(static_cast<int>(layer.labels.placement)),
+      QString::number(layer.labels.offsetX, 'g', 17),
+      QString::number(layer.labels.offsetY, 'g', 17),
+      QString::number(layer.labels.maximumLabels),
+      QString::number(layer.labels.minimumFeatureSize, 'g', 17),
+      QString::number(layer.labels.priority)};
+    append(QStringLiteral("labels=") + labels.join(QLatin1Char('|')));
   }
 
   return signature;
