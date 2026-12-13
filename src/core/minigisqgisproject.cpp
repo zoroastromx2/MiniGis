@@ -1350,6 +1350,9 @@ QByteArray projectSnapshotSignature(const ProjectSnapshot &snapshot)
                .arg(layer.raster.useCustomRange ? QStringLiteral("1") : QStringLiteral("0"))
                .arg(QStringLiteral("%1,%2").arg(QString::number(layer.raster.minValue, 'g', 17),
                                                 QString::number(layer.raster.maxValue, 'g', 17))));
+      append(QStringLiteral("cut=%1,%2")
+               .arg(QString::number(layer.raster.percentLow, 'g', 17),
+                    QString::number(layer.raster.percentHigh, 'g', 17)));
       continue;
     }
 

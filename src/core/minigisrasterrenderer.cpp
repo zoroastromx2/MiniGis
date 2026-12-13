@@ -145,11 +145,17 @@ void stretchRange(const RasterLayer::BandStats &stats, const RasterStyle &style,
       return;
 
     case RasterStyle::Stretch::PercentClip:
-      if (stats.valid && stats.p98 > stats.p2)
+      if (stats.valid && stats.max > stats.min)
       {
-        *low = stats.p2;
-        *high = stats.p98;
-        return;
+        // El recorte es el que pide el estilo (2-98 por defecto), no uno fijo.
+        const double lowPercent = std::clamp(style.percentLow, 0.0, 100.0);
+        const double highPercent = std::clamp(style.percentHigh, 0.0, 100.0);
+        if (highPercent > lowPercent)
+        {
+          *low = stats.percentile(lowPercent / 100.0);
+          *high = stats.percentile(highPercent / 100.0);
+          return;
+        }
       }
       typeRange(type, low, high);
       return;

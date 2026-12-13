@@ -146,6 +146,10 @@ int main(int argc, char *argv[])
     else if (layer.name == QStringLiteral("orto"))
     {
       layer.raster.opacity = 50;
+      // Recorte de percentiles propio: tiene que guardarse y releerse.
+      layer.raster.stretch = RasterStyle::Stretch::PercentClip;
+      layer.raster.percentLow = 12.5;
+      layer.raster.percentHigh = 90.0;
     }
   }
 
@@ -207,7 +211,10 @@ int main(int argc, char *argv[])
     }
     else if (layer.name == QStringLiteral("orto"))
     {
-      rasterOk = layer.raster.opacity == 50;
+      rasterOk = layer.raster.opacity == 50
+                 && layer.raster.stretch == RasterStyle::Stretch::PercentClip
+                 && std::abs(layer.raster.percentLow - 12.5) < 1e-9
+                 && std::abs(layer.raster.percentHigh - 90.0) < 1e-9;
     }
     else if (layer.name == QStringLiteral("parcels_utm30"))
     {
@@ -295,6 +302,19 @@ int main(int argc, char *argv[])
                       .arg(QString::fromLatin1(change.name)));
     }
     std::printf("[OK] la firma detecta todos los cambios de etiquetas\n");
+
+    // Lo mismo con el recorte de percentiles del raster.
+    ProjectSnapshot rasterBase;
+    ProjectLayer rasterLayer;
+    rasterLayer.id = QStringLiteral("orto");
+    rasterLayer.type = ProjectLayer::Type::Raster;
+    rasterLayer.name = QStringLiteral("orto");
+    rasterBase.layers.append(rasterLayer);
+    const QByteArray rasterSignature = projectSnapshotSignature(rasterBase);
+    rasterBase.layers[0].raster.percentLow = 12.5;
+    if (projectSnapshotSignature(rasterBase) == rasterSignature)
+      return fail(QStringLiteral("La firma no nota el cambio de recorte de percentiles"));
+    std::printf("[OK] la firma detecta el cambio de recorte de percentiles\n");
   }
 
   // Save-As a otra carpeta: la ruta se reescribe, pero las claves del datasource

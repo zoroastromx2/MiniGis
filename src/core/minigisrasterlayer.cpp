@@ -113,10 +113,53 @@ RasterLayer::BandStats sampleBandStats(GDALRasterBandH band, int width, int heig
   stats.max = samples.back();
   stats.p2 = percentile(0.02);
   stats.p98 = percentile(0.98);
+
+  // Histograma para los percentiles que pida el estilo. Con 256 clases el error
+  // es menor que el de la propia muestra (512x512 como mucho).
+  const double span = stats.max - stats.min;
+  if (span > 0.0)
+  {
+    const double scale = 255.0 / span;
+    for (const double sample : samples)
+    {
+      const int bin = std::clamp(static_cast<int>(std::lround((sample - stats.min) * scale)), 0, 255);
+      ++stats.histogram[static_cast<size_t>(bin)];
+    }
+  }
+  else
+  {
+    stats.histogram[0] = static_cast<quint32>(samples.size());
+  }
+
   return stats;
 }
 
 } // namespace
+
+double RasterLayer::BandStats::percentile(double fraction) const
+{
+  if (!valid || !(max > min))
+    return fraction < 0.5 ? min : max;
+
+  quint64 total = 0;
+  for (const quint32 count : histogram)
+    total += count;
+
+  if (total == 0)
+    return min + (max - min) * std::clamp(fraction, 0.0, 1.0);
+
+  // La clase devuelve su borde inferior: con datos Byte (min 0, max 255) eso es
+  // el valor exacto, sin el medio tono que daria el centro de la clase.
+  const double target = std::clamp(fraction, 0.0, 1.0) * static_cast<double>(total - 1);
+  quint64 cumulative = 0;
+  for (size_t bin = 0; bin < histogram.size(); ++bin)
+  {
+    cumulative += histogram[bin];
+    if (cumulative > static_cast<quint64>(target))
+      return min + (max - min) * static_cast<double>(bin) / 255.0;
+  }
+  return max;
+}
 
 RasterLayer::View::~View()
 {

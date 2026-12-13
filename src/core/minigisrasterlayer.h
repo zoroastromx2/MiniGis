@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <array>
 #include <map>
 #include <memory>
 #include <vector>
@@ -46,7 +47,8 @@ public:
 
   /**
    * Estadisticas de una banda obtenidas de una muestra decimada al abrir.
-   * `p2`/`p98` son los percentiles de recorte; `min`/`max`, los extremos.
+   * `p2`/`p98` son los percentiles de recorte por defecto; `min`/`max`, los
+   * extremos; `histogram`, toda la muestra, para cualquier otro percentil.
    */
   struct BandStats
   {
@@ -55,6 +57,15 @@ public:
     double max = 255.0;
     double p2 = 0.0;
     double p98 = 255.0;
+    /**
+     * Histograma de la muestra en 256 clases entre `min` y `max`. Es lo que
+     * permite calcular el percentil que pida el estilo (el recorte no tiene por
+     * que ser el 2-98); guardar la muestra ordenada costaria megabytes por banda.
+     */
+    std::array<quint32, 256> histogram {};
+
+    /** Valor del percentil `fraction` (0..1) segun la muestra. */
+    double percentile(double fraction) const;
   };
 
   /**

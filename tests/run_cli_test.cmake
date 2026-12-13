@@ -371,6 +371,7 @@ elseif(MODE STREQUAL "check-raster")
     endif()
     foreach(_key IN ITEMS "cuadrantes en su posicion" "extension del raster" "reproyeccion UTM"
                           "NoData transparente" "estiramiento por defecto" "estiramiento por percentiles"
+                          "el recorte de percentiles del estilo se aplica"
                           "paleta del archivo" "el cambio de estilo se ve en el mapa" "paneo reutilizado"
                           "lectura acotada" "sin margenes negros al reproyectar")
       if(NOT _out MATCHES "${_key}")

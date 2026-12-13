@@ -2735,6 +2735,7 @@ int checkRaster(const QStringList &layerPaths, const QSize &size, bool asJson)
   double warpError = -1.0;
   qint64 transparentPixels = -1;
   qint64 percentClipRange = -1;
+  qint64 percentileDifferences = -1;
   qint64 minMaxRange = -1;
   qint64 paletteMatches = -1;
   qint64 restyledPixels = -1;
@@ -3050,6 +3051,17 @@ int checkRaster(const QStringList &layerPaths, const QSize &size, bool asJson)
     check(QStringLiteral("estiramiento por percentiles"), percentClipRange >= 200 && minMaxRange <= 10,
           QStringLiteral("rango %1 (min-max: %2)").arg(percentClipRange).arg(minMaxRange));
 
+    // El recorte de percentiles del estilo se aplica de verdad: con 40/60 el
+    // dibujo no puede salir igual que con 2/98. Antes se ignoraba y salia igual.
+    RasterStyle narrowStyle = style;
+    narrowStyle.percentLow = 40.0;
+    narrowStyle.percentHigh = 60.0;
+    demLayer->setStyle(narrowStyle);
+    const QImage narrowImage = canvas.renderToImage(size, false);
+    percentileDifferences = countVisibleDifferences(narrowImage, percentImage, 0);
+    check(QStringLiteral("el recorte de percentiles del estilo se aplica"), percentileDifferences > 100,
+          QStringLiteral("%1 pixeles distintos entre 40-60 y 2-98").arg(percentileDifferences));
+
     demLayer->setStyle(savedStyle);
   }
 
@@ -3111,6 +3123,7 @@ int checkRaster(const QStringList &layerPaths, const QSize &size, bool asJson)
     root.insert(QStringLiteral("warp_error_px"), warpError);
     root.insert(QStringLiteral("nodata_pixels"), static_cast<double>(transparentPixels));
     root.insert(QStringLiteral("percentclip_range"), static_cast<double>(percentClipRange));
+    root.insert(QStringLiteral("percentclip_differences"), static_cast<double>(percentileDifferences));
     root.insert(QStringLiteral("minmax_range"), static_cast<double>(minMaxRange));
     root.insert(QStringLiteral("palette_classes"), static_cast<double>(paletteMatches));
     root.insert(QStringLiteral("restyled_pixels"), static_cast<double>(restyledPixels));

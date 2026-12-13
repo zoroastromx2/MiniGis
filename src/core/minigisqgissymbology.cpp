@@ -763,19 +763,24 @@ bool readRasterStyle(const XmlNode &rasterRenderer, RasterStyle *style)
     maximum = std::max(maximum, contrast.maximum);
   }
 
+  // El recorte de percentiles se lee SIEMPRE (no solo con ClipToMinimumMaximum):
+  // asi cambiar el estiramiento no lo pierde y la firma del proyecto es estable al
+  // guardar. Se normaliza a dos decimales, que es la precision del dialogo.
+  if (const XmlNode *origin = rasterRenderer.child(QStringLiteral("minMaxOrigin")))
+  {
+    double low = 2.0;
+    double high = 98.0;
+    const XmlNode *lower = origin->child(QStringLiteral("cumulativeCutLower"));
+    const XmlNode *upper = origin->child(QStringLiteral("cumulativeCutUpper"));
+    readDouble(lower ? lower->text() : QString(), &low);
+    readDouble(upper ? upper->text() : QString(), &high);
+    result.percentLow = std::round(low * 10000.0) / 100.0;
+    result.percentHigh = std::round(high * 10000.0) / 100.0;
+  }
+
   if (allClip)
   {
     result.stretch = RasterStyle::Stretch::PercentClip;
-    const XmlNode *origin = rasterRenderer.child(QStringLiteral("minMaxOrigin"));
-    if (origin)
-    {
-      double low = 2.0;
-      double high = 98.0;
-      readDouble(origin->child(QStringLiteral("cumulativeCutLower")) ? origin->child(QStringLiteral("cumulativeCutLower"))->text() : QString(), &low);
-      readDouble(origin->child(QStringLiteral("cumulativeCutUpper")) ? origin->child(QStringLiteral("cumulativeCutUpper"))->text() : QString(), &high);
-      result.percentLow = low * 100.0;
-      result.percentHigh = high * 100.0;
-    }
   }
   else if (allStretch && anyPresent)
   {
@@ -1027,8 +1032,11 @@ XmlNode buildRasterRenderer(const RasterStyle &style)
   origin.child(QStringLiteral("limits"))->setText(QStringLiteral("None"));
   origin.child(QStringLiteral("extent"))->setText(QStringLiteral("WholeRaster"));
   origin.child(QStringLiteral("statAccuracy"))->setText(QStringLiteral("Estimated"));
-  origin.child(QStringLiteral("cumulativeCutLower"))->setText(QStringLiteral("0.02"));
-  origin.child(QStringLiteral("cumulativeCutUpper"))->setText(QStringLiteral("0.98"));
+  // QGIS guarda el recorte como fraccion 0..1 del estilo del usuario.
+  origin.child(QStringLiteral("cumulativeCutLower"))
+    ->setText(number(std::clamp(style.percentLow, 0.0, 100.0) / 100.0));
+  origin.child(QStringLiteral("cumulativeCutUpper"))
+    ->setText(number(std::clamp(style.percentHigh, 0.0, 100.0) / 100.0));
   origin.child(QStringLiteral("stdDevFactor"))->setText(QStringLiteral("2"));
   renderer.appendChild(origin);
 
