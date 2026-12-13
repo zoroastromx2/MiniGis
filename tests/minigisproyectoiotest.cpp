@@ -16,7 +16,9 @@
 
 #include <QColor>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 #include <cmath>
 #include <memory>
@@ -239,6 +241,60 @@ int main(int argc, char *argv[])
   }
   if (addedCount != 1)
     return fail(QStringLiteral("El segundo guardado duplico la capa nueva (%1 copias)").arg(addedCount));
+
+  // Save-As a otra carpeta: la ruta se reescribe, pero las claves del datasource
+  // (`|layername=`, `|geometrytype=`...) tienen que sobrevivir. Sin ellas el
+  // proyecto reabre la primera capa del archivo en vez de la que declara.
+  {
+    QTemporaryDir origin;
+    QTemporaryDir destination;
+    if (!origin.isValid() || !destination.isValid())
+      return fail(QStringLiteral("No hay carpeta temporal para la prueba de Save As"));
+
+    const QString projectPath = origin.filePath(QStringLiteral("proyecto.qgs"));
+    QFile projectFile(projectPath);
+    if (!projectFile.open(QIODevice::WriteOnly))
+      return fail(QStringLiteral("No se pudo escribir el proyecto de prueba"));
+    projectFile.write(QStringLiteral(
+      "<qgis><projectlayers><maplayer type=\"vector\">"
+      "<id>capa_gpkg</id>"
+      "<datasource>../datos/ejemplo.gpkg|layername=parcels|geometrytype=MultiPolygon</datasource>"
+      "<layername>parcels</layername><provider>ogr</provider>"
+      "</maplayer></projectlayers>"
+      "<layer-tree-group><layer-tree-layer id=\"capa_gpkg\" source=\"\"/></layer-tree-group>"
+      "</qgis>").toUtf8());
+    projectFile.close();
+
+    std::unique_ptr<QgisProject> project;
+    if (!QgisProject::load(projectPath, &project, &error))
+      return fail(QStringLiteral("No se pudo leer el proyecto de prueba: %1").arg(error.message));
+
+    const QString savedPath = destination.filePath(QStringLiteral("copia/proyecto.qgs"));
+    QDir().mkpath(QFileInfo(savedPath).absolutePath());
+
+    ProjectSnapshot copy;
+    copy.crsEpsg = project->canvasEpsg();
+    copy.layers = project->layers();
+    if (!project->save(savedPath, copy, &error))
+      return fail(QStringLiteral("No se pudo guardar la copia del proyecto: %1").arg(error.message));
+
+    std::unique_ptr<QgisProject> copyReloaded;
+    if (!QgisProject::load(savedPath, &copyReloaded, &error))
+      return fail(QStringLiteral("No se pudo releer la copia: %1").arg(error.message));
+
+    const XmlNode *layers = copyReloaded->document().child(QStringLiteral("projectlayers"));
+    const XmlNode *maplayer = layers ? layers->child(QStringLiteral("maplayer")) : nullptr;
+    const XmlNode *datasource = maplayer ? maplayer->child(QStringLiteral("datasource")) : nullptr;
+    if (!datasource)
+      return fail(QStringLiteral("La copia no conserva el <datasource> de la capa"));
+    if (!datasource->text().endsWith(
+          QStringLiteral("ejemplo.gpkg|layername=parcels|geometrytype=MultiPolygon")))
+      return fail(QStringLiteral("Save As perdio las claves del datasource: %1").arg(datasource->text()));
+    if (datasource->text().startsWith(QStringLiteral("../datos/")))
+      return fail(QStringLiteral("Save As no reescribio la ruta del datasource: %1").arg(datasource->text()));
+
+    std::printf("[OK] Save As conserva las claves del datasource\n");
+  }
 
   // Proyecto con SRC local sin codigo EPSG: el encuadre debe sobrevivir a la
   // ida y vuelta, no convertirse en un punto ni perderse.

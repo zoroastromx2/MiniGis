@@ -1066,11 +1066,18 @@ void QgisProject::rewriteDatasources(XmlNode *document, const QString &oldDirect
       if (!idNode || !datasourceNode)
         continue;
 
-      const ProjectDatasource datasource = parseProjectDatasource(datasourceNode->text(), oldDirectory);
+      const QString original = datasourceNode->text().trimmed();
+      const ProjectDatasource datasource = parseProjectDatasource(original, oldDirectory);
       if (!datasource.valid)
         continue;
 
-      const QString rewritten = relativeDatasource(datasource.absolutePath, newDirectory);
+      // Solo cambia la RUTA. El resto de la cadena (`|layername=`, `|subset=`,
+      // `|geometrytype=`...) se copia tal cual: si se perdiera, al reabrir el
+      // proyecto se abriria la primera capa del archivo y no la que declara.
+      const int suffixStart = original.indexOf(QLatin1Char('|'));
+      const QString suffix = suffixStart >= 0 ? original.mid(suffixStart) : QString();
+
+      const QString rewritten = relativeDatasource(datasource.absolutePath, newDirectory) + suffix;
       datasourceNode->setText(rewritten);
       newDatasourceById.insert(idNode->text().trimmed(), rewritten);
     }
