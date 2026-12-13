@@ -5,6 +5,7 @@
 #include "minigiserror.h"
 #include "minigisgdalinit.h"
 #include "minigisgeometrystore.h"
+#include "minigisgridpanel.h"
 #include "minigislayerkind.h"
 #include "minigislayerpanel.h"
 #include "minigismapcanvas.h"
@@ -287,18 +288,18 @@ void MainWindow::createMenusAndToolBar()
   fileMenu->addSeparator();
   fileMenu->addAction(mQuitAction);
 
-  QMenu *viewMenu = menuBar()->addMenu(QStringLiteral("&Ver"));
-  viewMenu->addAction(mZoomInAction);
-  viewMenu->addAction(mZoomOutAction);
-  viewMenu->addAction(mZoomFullAction);
-  viewMenu->addAction(mZoomLayerAction);
-  viewMenu->addSeparator();
-  viewMenu->addAction(mStyleAction);
-  viewMenu->addAction(mLabelAction);
-  viewMenu->addSeparator();
-  viewMenu->addAction(mShowLabelsAction);
-  viewMenu->addAction(mAttributeAction);
-  viewMenu->addAction(mIdentifyAction);
+  mViewMenu = menuBar()->addMenu(QStringLiteral("&Ver"));
+  mViewMenu->addAction(mZoomInAction);
+  mViewMenu->addAction(mZoomOutAction);
+  mViewMenu->addAction(mZoomFullAction);
+  mViewMenu->addAction(mZoomLayerAction);
+  mViewMenu->addSeparator();
+  mViewMenu->addAction(mStyleAction);
+  mViewMenu->addAction(mLabelAction);
+  mViewMenu->addSeparator();
+  mViewMenu->addAction(mShowLabelsAction);
+  mViewMenu->addAction(mAttributeAction);
+  mViewMenu->addAction(mIdentifyAction);
 
   QMenu *helpMenu = menuBar()->addMenu(QStringLiteral("A&yuda"));
   helpMenu->addAction(mSystemInfoAction);
@@ -392,6 +393,29 @@ void MainWindow::createDocks()
       showAttributeTable(true);
     }
   });
+
+  // La grilla es una superposicion del lienzo, no una capa: el panel solo
+  // configura su estilo y el mapa se repinta sin tocar la cache de geometria.
+  mGridDock = new QDockWidget(QStringLiteral("Grilla"), this);
+  mGridDock->setObjectName(QStringLiteral("gridDock"));
+  mGridDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+
+  mGridPanel = new GridPanel(mGridDock);
+  mGridDock->setWidget(mGridPanel);
+  addDockWidget(Qt::LeftDockWidgetArea, mGridDock);
+  // Debajo del panel de capas, este donde este (el estado guardado puede haberlo
+  // movido al area derecha).
+  splitDockWidget(mLayerDock, mGridDock, Qt::Vertical);
+
+  connect(mGridPanel, &GridPanel::styleChanged, this,
+          [this]() { mCanvas->setGridStyle(mGridPanel->style()); });
+  mCanvas->setGridStyle(mGridPanel->style());
+
+  if (mViewMenu)
+  {
+    mViewMenu->addSeparator();
+    mViewMenu->addAction(mGridDock->toggleViewAction());
+  }
 
   mAttributeDock = new QDockWidget(QStringLiteral("Tabla de atributos"), this);
   mAttributeDock->setObjectName(QStringLiteral("attributeDock"));

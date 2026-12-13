@@ -134,6 +134,15 @@ add_test(NAME minigis.redibujado
           -DMODE=check-refresh
           -P "${CMAKE_CURRENT_SOURCE_DIR}/run_cli_test.cmake")
 
+# Grilla: superposicion del lienzo con tres modos. Comprueba las lineas, el
+# angulo, las subdivisiones, la opacidad, el tope de densidad y que no invalida
+# la cache del mapa.
+add_test(NAME minigis.grilla
+  COMMAND ${CMAKE_COMMAND}
+          "-DMINIGIS_EXE=$<TARGET_FILE:minigis>"
+          -DMODE=check-grid
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/run_cli_test.cmake")
+
 # Etiquetado: campos, fuente, halo, escalas, solapes, repeticiones y la cache de
 # textos. Se ejecuta en la plataforma sin ventana (la prueba comprueba la
 # semantica de cada opcion; las comprobaciones de pixeles se omiten solas si la
@@ -148,7 +157,7 @@ add_test(NAME minigis.etiquetas
 set_tests_properties(minigis.etiquetas PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(minigis.bench PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(minigis.indice-envolventes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-set_tests_properties(minigis.redibujado PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(minigis.redibujado minigis.grilla PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # --- Raster ---------------------------------------------------------------
 # Contrato de --info y del dibujado raster, mas las capturas de interfaz y del
@@ -555,6 +564,18 @@ add_test(NAME minigis.geoparquet-sin-geometria
           "-DEXPECT_WITHOUT=1"
           -DMODE=geoparquet
           -P "${CMAKE_CURRENT_SOURCE_DIR}/run_cli_test.cmake")
+
+# El almacen conserva una entrada por FILA del archivo: la fila 0 no tiene
+# geometria y el punto esta en la fila 1. Antes de corregirlo, Identificar
+# devolvia para el punto los atributos y el FID de la fila 0 ("sin geom").
+add_test(NAME minigis.identificar-sin-geometria
+  COMMAND ${CMAKE_COMMAND}
+          "-DMINIGIS_EXE=$<TARGET_FILE:minigis>"
+          "-DSAMPLE=${MINIGIS_SAMPLE_GEOPARQUET_DIR}/sin_geometria.parquet"
+          -DMODE=identify-sin-geometria
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/run_cli_test.cmake")
+set_tests_properties(minigis.identificar-sin-geometria PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_test(NAME minigis.geoparquet-sin-crs
   COMMAND ${CMAKE_COMMAND}

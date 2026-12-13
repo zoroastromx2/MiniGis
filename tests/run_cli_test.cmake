@@ -247,6 +247,11 @@ elseif(MODE STREQUAL "index-shp")
     if(NOT _out MATCHES "0 discrepancias")
       message(FATAL_ERROR "El indice de envolventes no coincide con GDAL:\n${_out}")
     endif()
+    # Sin elementos comparados la comprobacion anterior seria vacua (paso real:
+    # un indice vacio imprimia "0 discrepancias" y la prueba daba verde).
+    if(NOT _out MATCHES "Verificacion       : [1-9][0-9]* elementos comparados")
+      message(FATAL_ERROR "El indice no comparo ningun elemento con GDAL:\n${_out}")
+    endif()
     if(NOT _out MATCHES "Atributos tras indexar: 0 de")
       message(FATAL_ERROR "La capa se quedo sin atributos tras indexarla:\n${_out}")
     endif()
@@ -272,6 +277,36 @@ elseif(MODE STREQUAL "check-refresh")
       message(FATAL_ERROR "La comprobacion de visibilidad no se ejecuto:\n${_out}")
     endif()
     message(STATUS "minigis --check-refresh OK")
+  endif()
+
+elseif(MODE STREQUAL "check-grid")
+  # La grilla se dibuja como superposicion: los tres modos, el angulo, las
+  # subdivisiones, la opacidad y el tope de densidad, sin invalidar la cache.
+  execute_process(
+    COMMAND "${MINIGIS_EXE}" --check-grid --size 800x600 --json
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+  if(NOT _rc EQUAL EXPECT_EXIT)
+    message(FATAL_ERROR "minigis --check-grid fallo (codigo ${_rc}, esperado ${EXPECT_EXIT})\nSTDOUT:\n${_out}\nSTDERR:\n${_err}")
+  endif()
+
+  if(EXPECT_EXIT EQUAL 0)
+    if(_out MATCHES "FALLO")
+      message(FATAL_ERROR "La grilla no cumple su contrato:\n${_out}")
+    endif()
+    foreach(_key IN ITEMS "la grilla limpia dibuja las lineas esperadas"
+                          "la grilla se ve sobre el fondo"
+                          "la grilla no invalida el cuadro cacheado"
+                          "el angulo gira la grilla"
+                          "las subdivisiones anaden lineas"
+                          "los tres modos se dibujan distinto"
+                          "el color de la grilla se aplica"
+                          "la opacidad cero apaga la grilla"
+                          "un espaciado minimo no bloquea el dibujo")
+      if(NOT _out MATCHES "${_key}")
+        message(FATAL_ERROR "La comprobacion «${_key}» no se ejecuto:\n${_out}")
+      endif()
+    endforeach()
+    message(STATUS "minigis --check-grid OK")
   endif()
 
 elseif(MODE STREQUAL "check-labels")
@@ -833,6 +868,26 @@ elseif(MODE STREQUAL "geoparquet")
     endif()
     message(STATUS "minigis --check-geoparquet OK")
   endif()
+
+elseif(MODE STREQUAL "identify-sin-geometria")
+  # El indice del almacen es la fila del archivo. La fila 0 de este fixture no
+  # tiene geometria y el punto esta en la fila 1: Identificar debe devolver el
+  # FID y los atributos de ESA fila, no los de la anterior.
+  execute_process(
+    COMMAND "${MINIGIS_EXE}" --identify-at -3.7,40.4 --json --layer "${SAMPLE}"
+    RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "minigis --identify-at fallo (codigo ${_rc})\nSTDOUT:\n${_out}\nSTDERR:\n${_err}")
+  endif()
+  foreach(_key IN ITEMS "\"layer\": \"sin_geometria\"" "\"fid\": 1" "\"nombre\": \"con geom\"")
+    if(NOT _out MATCHES "${_key}")
+      message(FATAL_ERROR "Identificar no devolvio el elemento de la fila 1; falta ${_key}:\n${_out}")
+    endif()
+  endforeach()
+  if(_out MATCHES "sin geom")
+    message(FATAL_ERROR "Identificar devolvio los atributos de la fila sin geometria:\n${_out}")
+  endif()
+  message(STATUS "minigis identificar-sin-geometria OK")
 
 elseif(MODE STREQUAL "geoparquet-info")
   execute_process(

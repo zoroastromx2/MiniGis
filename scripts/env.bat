@@ -10,7 +10,7 @@ rem
 rem Si tus rutas son distintas, cambia las variables de abajo.
 rem ---------------------------------------------------------------------------
 
-set "MINIGIS_VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+set "MINIGIS_VCVARS=E:\Program Files\Microsoft Visual Studio\2022_2\Community\VC\Auxiliary\Build\vcvars64.bat"
 if not exist "%MINIGIS_VCVARS%" set "MINIGIS_VCVARS=C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 if not exist "%MINIGIS_VCVARS%" set "MINIGIS_VCVARS=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 if not exist "%MINIGIS_VCVARS%" (

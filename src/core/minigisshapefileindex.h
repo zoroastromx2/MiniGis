@@ -38,6 +38,13 @@ public:
     double minY = 0.0;
     double maxX = 0.0;
     double maxY = 0.0;
+
+    /**
+     * False en un registro nulo o de tipo no soportado. Ese registro ocupa su
+     * entrada igualmente (con la envolvente invertida) para que la posicion en
+     * `entries` siga siendo el FID/fila del archivo.
+     */
+    bool isValid() const { return maxX >= minX; }
   };
 
   struct Stats
@@ -58,7 +65,8 @@ public:
 
   /**
    * Recorre el .shp y rellena `entries` (una por registro, en el mismo orden que
-   * los FID de OGR). `progress` recibe (porcentaje, mensaje) y puede devolver
+   * los FID de OGR; los registros nulos o no soportados dejan su hueco con
+   * `isValid()` falso). `progress` recibe (porcentaje, mensaje) y puede devolver
    * false para cancelar. Devuelve false y explica el motivo en `error` si el
    * archivo no tiene el formato esperado.
    */

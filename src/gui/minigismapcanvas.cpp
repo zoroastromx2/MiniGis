@@ -202,6 +202,19 @@ void MapCanvas::drawLabels(QImage &image, const MapToPixel &transform, const QSi
   mLabelRenderer.paint(labelPainter, labelLayers, transform, size, options);
 }
 
+void MapCanvas::setGridStyle(const GridStyle &style)
+{
+  mGridStyle = style;
+  update();
+}
+
+void MapCanvas::drawGrid(QImage &image, const QSize &size)
+{
+  QPainter painter(&image);
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  mGridRenderer.paint(painter, size, mGridStyle);
+}
+
 void MapCanvas::setIdentifyMarker(const QPointF &mapPoint)
 {
   mIdentifyMarker = mapPoint;
@@ -985,6 +998,7 @@ QImage MapCanvas::renderToImage(const QSize &size, bool draft)
     // Cuadro reutilizado entero: la geometria ya esta, pero las etiquetas hay que
     // dibujarlas igualmente (la cache no las guarda).
     mLastReuseMs = timer.elapsed();
+    drawGrid(image, size);
     drawLabels(image, transform, size, draft);
     drawSelection(image, transform);
     drawIdentifyMarker(image, transform);
@@ -1101,7 +1115,10 @@ QImage MapCanvas::renderToImage(const QSize &size, bool draft)
   cache.viewDependent = frameViewDependent;
   cache.valid = true;
 
-  // Las etiquetas se dibujan despues de la geometria y sobre todo el lienzo.
+  // La grilla y las etiquetas se dibujan despues de guardar el cuadro limpio en
+  // la cache, sobre todo el lienzo: ni una ni otras forman parte de la geometria
+  // reutilizable.
+  drawGrid(image, size);
   drawLabels(image, transform, size, draft);
   drawSelection(image, transform);
   drawIdentifyMarker(image, transform);

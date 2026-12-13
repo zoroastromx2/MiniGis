@@ -40,7 +40,7 @@ externa igual que cualquier otra aplicación SIG.
 |---|---|---|
 | Qt (oficial) | `D:\QtWin\6.10.3\msvc2022_64` | 6.10.3 |
 | Qt Creator | `D:\QtWin\Tools\QtCreator\bin\qtcreator.exe` | 20.0.2 |
-| Compilador | VS2022 Community (`C:\Program Files\...\2022\Community`) o VS2026 (`D:\Program Files\...\18\Community`) | MSVC 19.44 o 19.51 (x64) |
+| Compilador | VS2022 Community (`E:\Program Files\...\2022_2\Community`) o VS2026 (`D:\Program Files\...\18\Community`) | MSVC 19.44 o 19.51 (x64) |
 | CMake | `C:\Develop\4.4.2\bin\cmake.exe` (el del `PATH`) | 4.4.4 |
 | Ninja | `C:\Strawberry\c\bin\ninja.exe` | 1.12.0 |
 | vcpkg | `E:\vcpkg` | GDAL 3.12.4 (`x64-windows`) con Arrow 25.0.0 y la feature `parquet` |
@@ -78,6 +78,7 @@ MiniGIS/
 │   │   ├── minigisrasterrenderer.* # dibujo por ventana, LUT, NoData, paleta
 │   │   ├── minigisrasterstyle.h# bandas, estiramiento, muestreo, opacidad
 │   │   ├── minigismaprenderer.*# render a QImage + reproyección al vuelo
+│   │   ├── minigisgridrenderer.*# grilla de referencia (modos, ángulo, desvanecido)
 │   │   ├── minigisgeometryhit.*# prueba punto-geometría (paridad + distancia)
 │   │   ├── minigisidentify.*   # Identificar: candidatos, orden, topes y atributos
 │   │   ├── minigisrectangle.*  # extensión/zoom
@@ -86,6 +87,7 @@ MiniGIS/
 │   ├── gui/                    # widgets (equivalente a qgis_gui)
 │   │   ├── minigismapcanvas.*  # lienzo: zoom, paneo, clic y marcador
 │   │   ├── minigislayerpanel.* # árbol de capas (vectorial y ráster)
+│   │   ├── minigisgridpanel.*  # panel de la grilla (modo, espaciado, ángulo...)
 │   │   ├── minigisidentifypanel.* # dock de resultados de Identificar
 │   │   ├── minigisattributetablemodel.*
 │   │   ├── minigisstyledialog.*
@@ -181,7 +183,7 @@ cmake --build build\manual
    * *Kit*: el de Qt 6.10.3 MSVC2022 64bit
    * Variables de CMake: las del apartado 4.2.
 3. **Kit**: `Qt 6.10.3 MSVC2022 64bit`. El compilador debe ser el de
-   `C:\Program Files\Microsoft Visual Studio\2022\Community` (MSVC 19.44), que es el que
+   `E:\Program Files\Microsoft Visual Studio\2022_2\Community` (MSVC 19.44), que es el que
    detecta vcpkg.
 4. **Entorno de ejecución**: el proyecto **no necesita que toques `PATH`**. Tras compilar,
    `MINIGIS_COPY_RUNTIME_DLLS=ON` copia junto al ejecutable Qt, GDAL y sus dependencias, y
@@ -239,6 +241,7 @@ minigis [opciones] [archivos...]
 | `--raster-opacity <0-100>` | Opacidad de los rásters |
 | `--check-raster` | Comprueba el dibujado ráster: cuadrantes, extensión, warp, NoData, contraste, paleta, paneo y márgenes del warp |
 | `--check-layers` | Comprueba que un archivo con varias capas se carga, se encuadra y se dibuja entero, y que el panel las agrupa bajo el nombre del archivo |
+| `--check-grid` | Comprueba la grilla del lienzo: líneas, ángulo, subdivisiones, los tres modos, opacidad, tope de densidad y que no invalida la caché |
 | `--identify-at <x,y>` | Identifica el elemento bajo esas coordenadas del SRC de destino (texto, o JSON con `--json`) y sale |
 | `--identify-radius <px>` | Radio de búsqueda de Identificar, en píxeles (por defecto `6`) |
 | `--identify-layer <nombre>` | Limita Identificar a la capa con ese nombre (el resto no se consulta) |
@@ -303,6 +306,11 @@ En la interfaz:
 * `Ctrl+ +` / `Ctrl+ -` zoom · `Ctrl+Shift+F` extensión completa · `Ctrl+Shift+L` zoom a la capa
 * rueda del ratón = zoom anclado al cursor · arrastrar con el botón izquierdo = paneo
 * `F6` tabla de atributos · `Ctrl+Shift+Y` simbología (en un ráster, diálogo de contraste)
+* pestaña **Grilla** (debajo de **Capas**): muestra u oculta una retícula de referencia y ajusta
+  su **modo** (**Limpia** = líneas finas, **Satura** = líneas gruesas, **Desvanece** = se difumina
+  hacia los bordes), espaciado en píxeles, subdivisiones, ángulo, opacidad y color. La grilla se
+  dibuja encima del mapa y debajo de etiquetas, selección y marcador, y no invalida la caché del
+  paneo (se regenera sobre el cuadro reutilizado)
 * clic izquierdo **sin arrastrar** = Identificar: abre el dock con la capa, el FID y los campos del
   elemento bajo el cursor; `Ctrl+Shift+I` lo muestra u oculta. Con una capa seleccionada en el árbol
   solo se consulta esa; sin selección, todas las visibles por apilado y distancia. El primer
@@ -498,6 +506,9 @@ ctest --preset windows-msvc-release --output-on-failure
   sus cuatro capas, que cada una usa un SRC (declarado o heredado), que el panel las agrupa bajo el
   nombre del archivo, que el encuadre inicial las incluye todas (la capa `area_sur` está muy lejos)
   y que cada capa pinta píxeles propios.
+* `minigis.grilla` — `--check-grid` comprueba sin ventana las líneas dibujadas, el ángulo, las
+  subdivisiones, los tres modos visuales, el color, la opacidad, el tope de densidad y que la
+  grilla se redibuja sobre el cuadro cacheado sin invalidarlo.
 * `minigis.identificar` — `--check-identify` con parcelas, ciudades y la ortofoto: 31 comprobaciones
   de geometría exacta (huecos incluidos), radio en píxeles, capas sin índice, modo envolventes,
   prioridad y recorte, alcance del árbol, panel, marcador, **selección y resalte**, salto de la tabla

@@ -66,6 +66,7 @@ constexpr unsigned int kUtf8CodePage = 65001;
 #include "minigisaboutdialog.h"
 #include "minigisconnections.h"
 #include "minigisgeometrystore.h"
+#include "minigisgridrenderer.h"
 #include "minigisidentify.h"
 #include "minigisidentifypanel.h"
 #include "minigiskmlinspect.h"
@@ -214,6 +215,7 @@ QString helpText(const QCommandLineParser &parser)
                           "  minigis --snapshot-window ui.png -l c.shp captura tambien la interfaz\n"
                           "  minigis --snapshot m.png -l capa.tif -l c.shp raster debajo del vectorial\n"
                           "  minigis --check-raster -l a.tif -l b.tif  comprueba el dibujado raster\n"
+                          "  minigis --check-grid                     contrato de la grilla del mapa\n"
                           "  minigis --check-layers -l capa.gpkg      todas las capas del archivo, en el panel\n"
                           "  minigis --identify-at -3.70,40.41 -l c.shp  identifica el elemento en x,y\n"
                           "  minigis --check-identify -l p.shp -l c.shp -l o.tif  contrato de Identificar\n"
@@ -2187,6 +2189,143 @@ int checkRefresh(const QStringList &layerPaths, const QSize &size, bool asJson)
     root.insert(QStringLiteral("paintedBase"), static_cast<double>(basePainted));
     root.insert(QStringLiteral("paintedHidden"), static_cast<double>(hiddenPainted));
     root.insert(QStringLiteral("panDifferences"), static_cast<double>(worstPanDifferences));
+    writeOut(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)).trimmed());
+  }
+
+  return ok ? ExitOk : ExitRenderFailed;
+}
+
+/**
+ * Comprueba la grilla del lienzo (`--check-grid`).
+ *
+ * La grilla es una superposicion: no debe alterar la geometria cacheada, y sus
+ * tres modos tienen que producir dibujos distintos. Las comprobaciones usan las
+ * estadisticas de lineas y comparaciones de imagen, sin abrir ventana.
+ */
+int checkGrid(const QSize &size, bool asJson)
+{
+  if (size.isEmpty())
+  {
+    writeErr(QStringLiteral("Tamano no valido para --check-grid."));
+    return ExitUsage;
+  }
+
+  MapCanvas canvas;
+  canvas.resize(size);
+  canvas.setDestinationEpsg(4326);
+  // Sin capas no hay extension natural: se fija una para que el cuadro no salga
+  // vacio antes de llegar a dibujar la grilla.
+  canvas.setExtent(Rectangle(-1.0, -1.0, 1.0, 1.0));
+
+  bool ok = true;
+  const auto check = [&ok](const QString &name, bool passed, const QString &detail) {
+    writeOut(QStringLiteral("%1 %2%3")
+               .arg(passed ? QStringLiteral("OK  ") : QStringLiteral("FALLO"))
+               .arg(name, detail.isEmpty() ? QString() : QStringLiteral(" — ") + detail));
+    if (!passed)
+      ok = false;
+  };
+
+  const QImage empty = canvas.renderToImage(size, false);
+
+  GridStyle style;
+  style.visible = true;
+  style.mode = GridMode::Clean;
+  style.spacingPixels = 64;
+  style.subdivisions = 0;
+  style.angleDegrees = 0.0;
+  style.opacity = 100;
+  style.color = QColor(0, 0, 0);
+
+  canvas.setGridStyle(style);
+  const QImage clean = canvas.renderToImage(size, false);
+  const GridRenderer::FrameStats cleanStats = canvas.gridFrameStats();
+
+  const int expectedMajorLines =
+    (static_cast<int>(std::floor((size.width() / 2.0) / style.spacingPixels + 1e-9)) * 2 + 1)
+    + (static_cast<int>(std::floor((size.height() / 2.0) / style.spacingPixels + 1e-9)) * 2 + 1);
+
+  check(QStringLiteral("la grilla limpia dibuja las lineas esperadas"),
+        cleanStats.majorLines == expectedMajorLines && cleanStats.minorLines == 0 && !cleanStats.skipped,
+        QStringLiteral("%1 lineas (esperadas %2)").arg(cleanStats.majorLines).arg(expectedMajorLines));
+  check(QStringLiteral("la grilla se ve sobre el fondo"), countVisibleDifferences(empty, clean, 0) > 0,
+        QStringLiteral("%1 pixeles pintados").arg(countPaintedPixels(clean)));
+
+  // La grilla se dibuja fuera de la cache: el cuadro de geometria se reutiliza y
+  // la superposicion se regenera encima.
+  const QImage repeated = canvas.renderToImage(size, false);
+  check(QStringLiteral("la grilla no invalida el cuadro cacheado"),
+        canvas.lastFrameReused() && repeated == clean, QString());
+
+  style.angleDegrees = 30.0;
+  canvas.setGridStyle(style);
+  const QImage rotated = canvas.renderToImage(size, false);
+  check(QStringLiteral("el angulo gira la grilla"), countVisibleDifferences(clean, rotated, 0) > 0,
+        QStringLiteral("%1 pixeles distintos").arg(countVisibleDifferences(clean, rotated, 0)));
+
+  style.angleDegrees = 0.0;
+  style.subdivisions = 3;
+  canvas.setGridStyle(style);
+  const QImage subdivided = canvas.renderToImage(size, false);
+  check(QStringLiteral("las subdivisiones anaden lineas"),
+        canvas.gridFrameStats().minorLines > 0 && countVisibleDifferences(clean, subdivided, 0) > 0,
+        QStringLiteral("%1 lineas intermedias").arg(canvas.gridFrameStats().minorLines));
+
+  GridStyle saturate = style;
+  saturate.mode = GridMode::Saturate;
+  saturate.subdivisions = 0;
+  canvas.setGridStyle(saturate);
+  const QImage saturated = canvas.renderToImage(size, false);
+
+  GridStyle fade = saturate;
+  fade.mode = GridMode::Fade;
+  canvas.setGridStyle(fade);
+  const QImage faded = canvas.renderToImage(size, false);
+
+  check(QStringLiteral("los tres modos se dibujan distinto"),
+        countVisibleDifferences(clean, saturated, 0) > 0
+          && countVisibleDifferences(clean, faded, 0) > 0
+          && countVisibleDifferences(saturated, faded, 0) > 0,
+        QStringLiteral("limpia/satura: %1, limpia/desvanece: %2")
+          .arg(countVisibleDifferences(clean, saturated, 0))
+          .arg(countVisibleDifferences(clean, faded, 0)));
+
+  GridStyle colored = style;
+  colored.subdivisions = 0;
+  colored.color = QColor(220, 30, 30);
+  canvas.setGridStyle(colored);
+  const QImage red = canvas.renderToImage(size, false);
+  check(QStringLiteral("el color de la grilla se aplica"), countVisibleDifferences(clean, red, 0) > 0,
+        QStringLiteral("%1 pixeles distintos").arg(countVisibleDifferences(clean, red, 0)));
+
+  GridStyle transparent;
+  transparent.visible = true;
+  transparent.spacingPixels = style.spacingPixels;
+  transparent.subdivisions = 0;
+  transparent.opacity = 0;
+  canvas.setGridStyle(transparent);
+  const QImage hidden = canvas.renderToImage(size, false);
+  check(QStringLiteral("la opacidad cero apaga la grilla"),
+        countVisibleDifferences(empty, hidden, 0) == 0 && canvas.gridFrameStats().majorLines == 0,
+        QStringLiteral("%1 pixeles distintos del fondo").arg(countVisibleDifferences(empty, hidden, 0)));
+
+  GridStyle tooFine = style;
+  tooFine.spacingPixels = 2;
+  canvas.setGridStyle(tooFine);
+  const QImage fine = canvas.renderToImage(size, false);
+  check(QStringLiteral("un espaciado minimo no bloquea el dibujo"),
+        canvas.gridFrameStats().skipped && canvas.gridFrameStats().majorLines == 0
+          && countVisibleDifferences(empty, fine, 0) == 0,
+        QString());
+
+  if (asJson)
+  {
+    QJsonObject root;
+    root.insert(QStringLiteral("ok"), ok);
+    root.insert(QStringLiteral("majorLines"), cleanStats.majorLines);
+    root.insert(QStringLiteral("minorLines"), cleanStats.minorLines);
+    root.insert(QStringLiteral("expectedMajorLines"), expectedMajorLines);
+    root.insert(QStringLiteral("paintedPixels"), static_cast<double>(countPaintedPixels(clean)));
     writeOut(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)).trimmed());
   }
 
@@ -5039,6 +5178,7 @@ int main(int argc, char *argv[])
              || argument == QStringLiteral("--bench")
              || argument == QStringLiteral("--index-shp")
              || argument == QStringLiteral("--check-refresh")
+             || argument == QStringLiteral("--check-grid")
              || argument == QStringLiteral("--check-raster")
              || argument == QStringLiteral("--check-mosaic")
              || argument == QStringLiteral("--snapshot-progress")
@@ -5166,6 +5306,9 @@ int main(int argc, char *argv[])
                                              QStringLiteral("Comprueba el etiquetado (campos, escala, solapes, cache)"));
   const QCommandLineOption checkRefreshOption(QStringLiteral("check-refresh"),
                                               QStringLiteral("Comprueba que el mapa se redibuja al cambiar simbologia o visibilidad"));
+  const QCommandLineOption checkGridOption(
+    QStringLiteral("check-grid"),
+    QStringLiteral("Comprueba la grilla del lienzo: lineas, angulo, subdivisiones, modos, opacidad y cache"));
   const QCommandLineOption checkLayersOption(
     QStringLiteral("check-layers"),
     QStringLiteral("Comprueba que un archivo con varias capas (GeoPackage) se carga, se encuadra y se "
@@ -5255,6 +5398,7 @@ int main(int argc, char *argv[])
                      spatialFilterOption, readBudgetOption, indexShpOption, withAttributesOption,
                      pgNoIndexOption,
                      checkRefreshOption, checkLabelsOption, checkLayersOption, snapshotDialogOption,
+                     checkGridOption,
                      snapshotRasterDialogOption, checkRasterOption, checkMosaicOption, labelFieldOption,
                      labelSizeOption,
                      mosaicCacheOption, noMosaicReplicaOption, snapshotProgressOption,
@@ -5767,6 +5911,18 @@ int main(int argc, char *argv[])
     }
 
     return checkLayers(layerPaths, parser.isSet(jsonOption));
+  }
+
+  if (parser.isSet(checkGridOption))
+  {
+    QSize checkSize(800, 600);
+    if (parser.isSet(sizeOption) && !parseSize(parser.value(sizeOption), &checkSize))
+    {
+      writeErr(QStringLiteral("Tamano no valido: «%1». Ejemplo: --size 900x600").arg(parser.value(sizeOption)));
+      return ExitUsage;
+    }
+
+    return checkGrid(checkSize, parser.isSet(jsonOption));
   }
 
   if (parser.isSet(checkIdentifyOption))

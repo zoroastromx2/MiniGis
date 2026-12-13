@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "minigisfastrenderer.h"
+#include "minigisgridrenderer.h"
 #include "minigislabelrenderer.h"
 #include "minigismaprenderer.h"
 #include "minigisrasterrenderer.h"
@@ -205,6 +206,17 @@ public:
   void drawLabels(QImage &image, const MapToPixel &transform, const QSize &size, bool draft);
   bool labelsVisible() const { return mLabelsVisible; }
 
+  /**
+   * Grilla de referencia dibujada encima del mapa y debajo de las etiquetas.
+   * No se guarda en la cache del cuadro: cambiar el estilo repinta, pero el
+   * paneo sigue reutilizando la geometria.
+   */
+  void setGridStyle(const GridStyle &style);
+  const GridStyle &gridStyle() const { return mGridStyle; }
+
+  /** Lineas que dibujo el ultimo cuadro (lo usa --check-grid). */
+  const GridRenderer::FrameStats &gridFrameStats() const { return mGridRenderer.lastStats(); }
+
   /** Milisegundos del ultimo cuadro que reutilizo el anterior (0 si no lo hizo). */
   qint64 lastReuseMilliseconds() const { return mLastReuseMs; }
 
@@ -324,6 +336,9 @@ private:
    */
   void drawSelection(QImage &image, const MapToPixel &transform) const;
 
+  /** Dibuja la grilla sobre un cuadro ya renderizado (antes de las etiquetas). */
+  void drawGrid(QImage &image, const QSize &size);
+
   /** Construye el trazado del elemento; false si no hay geometria disponible. */
   bool buildSelectionPath(const std::shared_ptr<VectorLayer> &layer, qint64 fid);
 
@@ -337,6 +352,8 @@ private:
   FastMapRenderer mFastRenderer;
   RasterRenderer mRasterRenderer;
   LabelRenderer mLabelRenderer;
+  GridRenderer mGridRenderer;
+  GridStyle mGridStyle;
   FastMapRenderer::Options mFastOptions;
   bool mLabelsVisible = true;
   QTimer *mQualityTimer = nullptr;

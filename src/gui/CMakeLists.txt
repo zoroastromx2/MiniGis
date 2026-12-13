@@ -5,6 +5,8 @@
 set(MINIGIS_GUI_SRCS
   minigismapcanvas.h
   minigismapcanvas.cpp
+  minigisgridpanel.h
+  minigisgridpanel.cpp
   minigisattributetablemodel.h
   minigisattributetablemodel.cpp
   minigisloadprogressdialog.h

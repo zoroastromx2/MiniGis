@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 
 #include <cpl_string.h>
 #include <ogr_geometry.h>
@@ -52,6 +51,26 @@ constexpr uint8_t kKindUnknown = 0;
 constexpr uint8_t kKindPoint = 1;
 constexpr uint8_t kKindLine = 2;
 constexpr uint8_t kKindPolygon = 3;
+
+/**
+ * Un elemento sin geometria dibujable tambien ocupa su entrada, con la
+ * envolvente invertida. Es lo que mantiene la promesa del indice: el indice de
+ * `features()` es la FILA del archivo, que es lo que Identificar, las etiquetas
+ * y el resalte usan para leer atributos. El R-tree ignora estas entradas, asi
+ * que no se dibujan ni se devuelven en una consulta.
+ */
+bool featureHasEnvelope(const GeometryStore::Feature &feature)
+{
+  return feature.maxX >= feature.minX;
+}
+
+void markWithoutEnvelope(GeometryStore::Feature *feature)
+{
+  feature->minX = 1.0;
+  feature->minY = 1.0;
+  feature->maxX = 0.0;
+  feature->maxY = 0.0;
+}
 
 /** Area con signo (positiva = sentido antihorario en coordenadas de mapa). */
 double signedArea(const double *xy, int count)
@@ -257,6 +276,8 @@ public:
   std::vector<uint32_t> ringCount;
 
   qint64 vertexCount = 0;
+  /** Elementos con envolvente: los que se indexan y se dibujan. */
+  qint64 drawableFeatures = 0;
 
   void beginFeature()
   {
@@ -272,13 +293,24 @@ public:
     GeometryStore::Feature feature;
     feature.firstRing = mFeatureFirstRing;
     feature.ringCount = static_cast<uint32_t>(ringFirst.size()) - mFeatureFirstRing;
-    if (!mHasEnvelope)
-      return; // geometria vacia: no se indexa
 
-    feature.minX = mMinX;
-    feature.minY = mMinY;
-    feature.maxX = mMaxX;
-    feature.maxY = mMaxY;
+    // Se guarda SIEMPRE una entrada, tenga geometria o no: si se omitieran los
+    // elementos vacios, el indice del almacen dejaria de ser la fila del archivo
+    // y, a partir del primero sin geometria, Identificar y las etiquetas leerian
+    // los atributos de otro elemento.
+    if (mHasEnvelope)
+    {
+      feature.minX = mMinX;
+      feature.minY = mMinY;
+      feature.maxX = mMaxX;
+      feature.maxY = mMaxY;
+      ++drawableFeatures;
+    }
+    else
+    {
+      markWithoutEnvelope(&feature);
+    }
+
     features.push_back(feature);
     mHasEnvelope = false;
   }
@@ -710,10 +742,12 @@ std::shared_ptr<GeometryStore> GeometryStore::build(
   while (OGRFeature *feature = layer->GetNextFeature())
   {
     OGRGeometry *geometry = feature->GetGeometryRef();
+
+    // Se abre y cierra el elemento SIEMPRE (haya geometria o no): el almacen
+    // conserva una entrada por fila del archivo.
+    builder.beginFeature();
     if (hasDrawableGeometry(geometry))
     {
-      builder.beginFeature();
-
       if (transformation)
       {
         // La transformacion modifica la geometria in situ: se trabaja sobre una
@@ -726,36 +760,35 @@ std::shared_ptr<GeometryStore> GeometryStore::build(
       {
         addGeometry(builder, geometry, scratch);
       }
-
-      builder.endFeature();
-
-      // El estilo se guarda solo de los elementos que entran en el almacen: el
-      // indice por elemento tiene que cuadrar con la lista de features.
-      uint16_t styleIndex = 0;
-      if (const char *styleText = feature->GetStyleString(); styleText && *styleText)
-      {
-        const QString text = QString::fromUtf8(styleText);
-        const auto found = styleIndexByText.constFind(text);
-        if (found != styleIndexByText.cend())
-        {
-          styleIndex = found.value();
-        }
-        else if (static_cast<int>(styles.size()) < options.maximumStyles)
-        {
-          styleIndex = static_cast<uint16_t>(styles.size());
-          styles.push_back(styleFromOgrStyleString(text, options.baseStyle));
-          styleUses.push_back(0);
-          styleIndexByText.insert(text, styleIndex);
-        }
-        else
-        {
-          styleOverflow = true;
-          styleIndex = 0;
-        }
-        ++styleUses[styleIndex];
-      }
-      featureStyles.push_back(styleIndex);
     }
+    builder.endFeature();
+
+    // El estilo tambien se guarda para las filas sin geometria: la tabla de
+    // estilos se indexa por la misma posicion que `features()`.
+    uint16_t styleIndex = 0;
+    if (const char *styleText = feature->GetStyleString(); styleText && *styleText)
+    {
+      const QString text = QString::fromUtf8(styleText);
+      const auto found = styleIndexByText.constFind(text);
+      if (found != styleIndexByText.cend())
+      {
+        styleIndex = found.value();
+      }
+      else if (static_cast<int>(styles.size()) < options.maximumStyles)
+      {
+        styleIndex = static_cast<uint16_t>(styles.size());
+        styles.push_back(styleFromOgrStyleString(text, options.baseStyle));
+        styleUses.push_back(0);
+        styleIndexByText.insert(text, styleIndex);
+      }
+      else
+      {
+        styleOverflow = true;
+        styleIndex = 0;
+      }
+      ++styleUses[styleIndex];
+    }
+    featureStyles.push_back(styleIndex);
 
     OGRFeature::DestroyFeature(feature);
     ++read;
@@ -822,7 +855,8 @@ std::shared_ptr<GeometryStore> GeometryStore::build(
   if (styles.empty())
     featureStyles.clear(); // sin simbologia no hace falta un indice por elemento
 
-  if (builder.features.empty())
+  // Con cero vertices no hay nada que dibujar (todas las filas son huecos).
+  if (builder.features.empty() || builder.vertexCount == 0)
     return fail(QStringLiteral("La capa no contiene geometrias que se puedan indexar."));
 
   if (!notify(82, QStringLiteral("Construyendo el indice espacial (%1 elementos)...")
@@ -831,6 +865,7 @@ std::shared_ptr<GeometryStore> GeometryStore::build(
 
   auto store = std::shared_ptr<GeometryStore>(new GeometryStore);
   store->mFeatures = std::move(builder.features);
+  store->mDrawableFeatures = builder.drawableFeatures;
   store->mRingKinds = std::move(builder.ringKinds);
   store->mStyles = std::move(styles);
   store->mFeatureStyles = std::move(featureStyles);
@@ -1001,7 +1036,7 @@ std::shared_ptr<GeometryStore> GeometryStore::buildEnvelopeIndex(
   if (!scanned)
     return fail(error ? *error : QStringLiteral("No se pudo indexar el archivo."));
 
-  if (envelopes.empty())
+  if (envelopes.empty() || indexStats.records == 0)
     return fail(QStringLiteral("El archivo «%1» no contiene ninguna geometria indexable.")
                   .arg(QFileInfo(sourcePath).fileName()));
 
@@ -1044,9 +1079,20 @@ std::shared_ptr<GeometryStore> GeometryStore::buildEnvelopeIndex(
   double fullMinY = 0.0;
   double fullMaxX = 0.0;
   double fullMaxY = 0.0;
+  bool fullValid = false;
 
   for (size_t i = 0; i < envelopes.size(); ++i)
   {
+    // Los registros nulos o no soportados llegan como hueco (envolvente
+    // invertida): conservan su fila y no se indexan.
+    if (!envelopes[i].isValid())
+    {
+      GeometryStore::Feature empty;
+      markWithoutEnvelope(&empty);
+      store->mFeatures.push_back(empty);
+      continue;
+    }
+
     if (envelopeTransform)
     {
       // Se reproyectan las cuatro esquinas de la envolvente; la envolvente de la
@@ -1070,13 +1116,15 @@ std::shared_ptr<GeometryStore> GeometryStore::buildEnvelopeIndex(
     feature.firstRing = 0;
     feature.ringCount = 0;
     store->mFeatures.push_back(feature);
+    ++store->mDrawableFeatures;
 
-    if (i == 0)
+    if (!fullValid)
     {
       fullMinX = feature.minX;
       fullMinY = feature.minY;
       fullMaxX = feature.maxX;
       fullMaxY = feature.maxY;
+      fullValid = true;
     }
     else
     {
@@ -1339,12 +1387,20 @@ std::shared_ptr<const GeometryStore::Subset> GeometryStore::acquireSubset(
 /** Construye el R-tree empaquetado (Sort-Tile-Recursive) sobre las envolventes. */
 void GeometryStore::buildIndex()
 {
-  const uint32_t featureCount = static_cast<uint32_t>(mFeatures.size());
+  // Solo se indexan los elementos con envolvente. Las filas sin geometria se
+  // quedan en `mFeatures` (para que el indice siga siendo la fila del archivo)
+  // pero no entran en el arbol: no se dibujan ni se devuelven en una consulta.
+  std::vector<uint32_t> order;
+  order.reserve(mFeatures.size());
+  for (size_t i = 0; i < mFeatures.size(); ++i)
+  {
+    if (featureHasEnvelope(mFeatures[i]))
+      order.push_back(static_cast<uint32_t>(i));
+  }
+
+  const uint32_t featureCount = static_cast<uint32_t>(order.size());
   if (featureCount == 0)
     return;
-
-  std::vector<uint32_t> order(featureCount);
-  std::iota(order.begin(), order.end(), 0u);
 
   const auto centerX = [this](uint32_t index) {
     return mFeatures[index].minX + mFeatures[index].maxX;
@@ -1617,6 +1673,8 @@ bool GeometryStore::hitTest(uint32_t index, double x, double y, double tolerance
     return false;
 
   const Feature &feature = mFeatures[index];
+  if (!featureHasEnvelope(feature))
+    return false; // fila sin geometria: no hay nada que identificar
 
   // Descarte por envolvente: la distancia a la geometria nunca es menor que la
   // distancia a su envolvente, asi que por encima de la tolerancia no hace falta
@@ -1702,7 +1760,7 @@ bool GeometryStore::featureRings(uint32_t index, std::vector<double> &coords,
   ringCount.clear();
   kind = GeometryKind::Unknown;
 
-  if (index >= mFeatures.size())
+  if (index >= mFeatures.size() || !featureHasEnvelope(mFeatures[index]))
     return false;
 
   const auto appendRing = [&](const double *xy, uint32_t count) {
@@ -1782,7 +1840,9 @@ GeometryStore::Stats GeometryStore::stats() const
   std::lock_guard<std::mutex> lock(mMutex);
 
   Stats result;
-  result.features = static_cast<qint64>(mFeatures.size());
+  // `features` es lo que se dibuja y se identifica: las filas sin geometria
+  // ocupan su entrada en `mFeatures` (para conservar la fila) pero no cuentan.
+  result.features = mDrawableFeatures;
   result.rings = static_cast<qint64>(mRingKinds.size());
   result.cachedLevels = static_cast<int>(mLevels.size());
   result.destinationEpsg = mDestinationEpsg;

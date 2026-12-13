@@ -29,6 +29,7 @@ struct Error;
 struct LayerEntry;
 struct MosaicReplicaState;
 class AttributeTableModel;
+class GridPanel;
 class IdentifyPanel;
 class LayerPanel;
 class LoadProgressDialog;
@@ -305,7 +306,9 @@ private:
   QDockWidget *mLayerDock = nullptr;
   QDockWidget *mAttributeDock = nullptr;
   QDockWidget *mIdentifyDock = nullptr;
+  QDockWidget *mGridDock = nullptr;
   IdentifyPanel *mIdentifyPanel = nullptr;
+  GridPanel *mGridPanel = nullptr;
   VectorLayerLoader *mLoader = nullptr;
   std::shared_ptr<RasterLayer> mCurrentRaster;
 
@@ -346,6 +349,7 @@ private:
   QToolButton *mCancelLoadButton = nullptr;
 
   QMenu *mRecentMenu = nullptr;
+  QMenu *mViewMenu = nullptr;
   QAction *mOpenAction = nullptr;
   QAction *mOpenProjectAction = nullptr;
   QAction *mPostgisAction = nullptr;

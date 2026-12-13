@@ -70,7 +70,12 @@ public:
     Envelopes
   };
 
-  /** Envolvente y anillos de un elemento, en coordenadas del SRC de destino. */
+  /**
+   * Una entrada por FILA del archivo. Las filas sin geometria dibujable tambien
+   * ocupan la suya, con la envolvente invertida (`maxX < minX`): asi el indice
+   * de `features()` sigue siendo la fila que Identificar y las etiquetas usan
+   * para leer atributos. Esas entradas no se indexan ni se dibujan.
+   */
   struct Feature
   {
     double minX = 0.0;
@@ -250,6 +255,7 @@ public:
 
   Stats stats() const;
 
+  /** Una entrada por fila del archivo; el indice es la fila (ver `Feature`). */
   const std::vector<Feature> &features() const { return mFeatures; }
   /** Tipo de geometria de cada anillo (GeometryKind como entero). */
   const std::vector<uint8_t> &ringKinds() const { return mRingKinds; }
@@ -345,6 +351,8 @@ private:
   void evictCacheIfNeeded() const;
 
   std::vector<Feature> mFeatures;
+  /** Entradas de `mFeatures` con envolvente (lo que se dibuja y se identifica). */
+  qint64 mDrawableFeatures = 0;
   std::vector<uint8_t> mRingKinds;
 
   /** Simbologia importada del archivo y su indice por elemento. */

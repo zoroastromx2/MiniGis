@@ -49,6 +49,8 @@ set(MINIGIS_CORE_SRCS
   minigislabelstyle.h
   minigislabelrenderer.h
   minigislabelrenderer.cpp
+  minigisgridrenderer.h
+  minigisgridrenderer.cpp
   minigisshapefileindex.h
   minigisshapefileindex.cpp
   minigisvectorloader.h

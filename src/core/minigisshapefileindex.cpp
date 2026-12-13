@@ -23,6 +23,9 @@ constexpr qint64 kRecordHeaderSize = 8;
 /** Tipo de forma (4) + envolvente (4 dobles). */
 constexpr qint64 kEnvelopeSize = 36;
 
+/** Tipo de forma (4) + una coordenada (2 dobles): el registro de un punto. */
+constexpr qint64 kPointSize = 20;
+
 /** Tipos de forma con envolvente conocida (Point, PolyLine, Polygon y sus variantes Z/M). */
 bool hasEnvelope(int shapeType)
 {
@@ -205,13 +208,21 @@ bool ShapefileIndex::scan(const QString &shpPath, std::vector<Entry> &entries, S
 
     const qint32 shapeType = readLittleEndianInt32(shapeHeader);
 
-    // Todo registro consume un FID, incluso los vacios: el indice debe mantener
-    // la correspondencia 1:1 con los FID que devolvera OGR.
+    // Todo registro consume una fila, incluso los vacios: la posicion en
+    // `entries` tiene que coincidir con el FID de OGR. Los registros nulos o de
+    // tipo no soportado dejan su hueco (envolvente invertida) en lugar de
+    // desaparecer, que desplazaria todas las envolventes siguientes.
+    // Un punto guarda su coordenada donde un poligono guarda la envolvente: su
+    // registro es mas corto. Exigir kEnvelopeSize al punto descartaba todos los
+    // puntos como "no soportados" y dejaba el indice vacio.
+    const qint64 contentNeeded = isPointType(shapeType) ? kPointSize : kEnvelopeSize;
+
     if (shapeType == 0)
     {
       ++stats.nullShapes;
+      entries.push_back(ShapefileIndex::Entry {1.0, 1.0, 0.0, 0.0});
     }
-    else if (hasEnvelope(shapeType) && contentBytes >= kEnvelopeSize
+    else if (hasEnvelope(shapeType) && contentBytes >= contentNeeded
              && (shapeType == stats.shapeType || isPointType(shapeType)))
     {
       Entry entry;
@@ -235,11 +246,12 @@ bool ShapefileIndex::scan(const QString &shpPath, std::vector<Entry> &entries, S
     else
     {
       ++stats.unsupported;
+      entries.push_back(ShapefileIndex::Entry {1.0, 1.0, 0.0, 0.0});
     }
 
     offset = contentOffset + contentBytes;
 
-    if ((stats.records & 0xFFFF) == 0)
+    if ((entries.size() & 0xFFFF) == 0)
     {
       const int percent = static_cast<int>(100 * offset / declaredBytes);
       if (percent != lastPercent)
