@@ -146,9 +146,10 @@ int main(int argc, char *argv[])
     else if (layer.name == QStringLiteral("orto"))
     {
       layer.raster.opacity = 50;
-      // Recorte de percentiles propio: tiene que guardarse y releerse.
+      // Recorte de percentiles propio, con mas decimales que el dialogo actual:
+      // tiene que guardarse y releerse sin dejar el proyecto "modificado".
       layer.raster.stretch = RasterStyle::Stretch::PercentClip;
-      layer.raster.percentLow = 12.5;
+      layer.raster.percentLow = 12.345678;
       layer.raster.percentHigh = 90.0;
     }
   }
@@ -213,7 +214,7 @@ int main(int argc, char *argv[])
     {
       rasterOk = layer.raster.opacity == 50
                  && layer.raster.stretch == RasterStyle::Stretch::PercentClip
-                 && std::abs(layer.raster.percentLow - 12.5) < 1e-9
+                 && std::abs(layer.raster.percentLow - 12.345678) < 1e-6
                  && std::abs(layer.raster.percentHigh - 90.0) < 1e-9;
     }
     else if (layer.name == QStringLiteral("parcels_utm30"))
@@ -237,6 +238,29 @@ int main(int argc, char *argv[])
     return fail(QStringLiteral("La capa anadida no se guardo con id"));
   if (!removedOk)
     return fail(QStringLiteral("La capa cerrada sigue en el proyecto"));
+
+  // La firma del raster guardado tiene que ser la misma que la del releido: si el
+  // ida y vuelta de los percentiles no fuese estable, el proyecto quedaria
+  // "modificado" para siempre despues de guardar.
+  {
+    ProjectSnapshot savedRaster;
+    ProjectSnapshot reloadedRaster;
+    for (const ProjectLayer &layer : snapshot.layers)
+    {
+      if (layer.name == QStringLiteral("orto"))
+        savedRaster.layers.append(layer);
+    }
+    for (const ProjectLayer &layer : reloaded->layers())
+    {
+      if (layer.name == QStringLiteral("orto"))
+        reloadedRaster.layers.append(layer);
+    }
+    if (savedRaster.layers.isEmpty() || reloadedRaster.layers.isEmpty())
+      return fail(QStringLiteral("No se encontro la capa raster para comparar la firma"));
+    if (projectSnapshotSignature(savedRaster) != projectSnapshotSignature(reloadedRaster))
+      return fail(QStringLiteral("La firma del raster cambia al guardar y releer (percentiles)"));
+    std::printf("[OK] la firma del raster no cambia al guardar y releer\n");
+  }
 
   // Un segundo guardado con los ids releidos no debe duplicar la capa nueva.
   ProjectSnapshot second;

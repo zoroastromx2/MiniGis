@@ -765,7 +765,7 @@ bool readRasterStyle(const XmlNode &rasterRenderer, RasterStyle *style)
 
   // El recorte de percentiles se lee SIEMPRE (no solo con ClipToMinimumMaximum):
   // asi cambiar el estiramiento no lo pierde y la firma del proyecto es estable al
-  // guardar. Se normaliza a dos decimales, que es la precision del dialogo.
+  // guardar.
   if (const XmlNode *origin = rasterRenderer.child(QStringLiteral("minMaxOrigin")))
   {
     double low = 2.0;
@@ -774,8 +774,8 @@ bool readRasterStyle(const XmlNode &rasterRenderer, RasterStyle *style)
     const XmlNode *upper = origin->child(QStringLiteral("cumulativeCutUpper"));
     readDouble(lower ? lower->text() : QString(), &low);
     readDouble(upper ? upper->text() : QString(), &high);
-    result.percentLow = std::round(low * 10000.0) / 100.0;
-    result.percentHigh = std::round(high * 10000.0) / 100.0;
+    result.percentLow = normalizedCutPercent(low * 100.0);
+    result.percentHigh = normalizedCutPercent(high * 100.0);
   }
 
   if (allClip)
