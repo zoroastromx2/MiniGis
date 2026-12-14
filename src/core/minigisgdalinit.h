@@ -3,6 +3,8 @@
 #include <QString>
 #include <QStringList>
 
+class OGRSpatialReference;
+
 namespace minigis
 {
 
@@ -37,5 +39,15 @@ void clearLastGdalError();
 
 /** Nombres de los drivers de GDAL con capacidad vectorial, ordenados. */
 QStringList vectorDriverNames();
+
+/**
+ * Codigo EPSG de un SRS, o 0 si no se puede resolver.
+ *
+ * Solo acepta la autoridad EPSG: `GetAuthorityCode(nullptr)` devuelve tambien el
+ * codigo de una autoridad ajena (ESRI, IGNF) que PROJ no sabe importar, y usarlo
+ * como si fuese EPSG dejaba las capas fuera de la vista sin decir por que. Si el
+ * SRS no declara EPSG se intenta identificar a partir del WKT.
+ */
+int epsgCodeOf(const OGRSpatialReference &srs);
 
 } // namespace minigis

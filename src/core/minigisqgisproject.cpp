@@ -1,5 +1,6 @@
 #include "minigisqgisproject.h"
 
+#include "minigisgdalinit.h"
 #include "minigisqgissymbology.h"
 #include "minigisziparchive.h"
 
@@ -47,42 +48,49 @@ int epsgFromSrs(const XmlNode *container)
   if (!sys)
     sys = container;
 
-  QString authid = sys->child(QStringLiteral("authid")) ? sys->child(QStringLiteral("authid"))->text().trimmed() : QString();
-  const int colon = authid.indexOf(QLatin1Char(':'));
-  if (colon >= 0)
-    authid = authid.mid(colon + 1);
+  // `<authid>` es "AUTORIDAD:CODIGO". Solo un codigo EPSG sirve para reproyectar
+  // por numero: un ESRI:102100 o un IGNF:... no existen en PROJ, y usar su numero
+  // como EPSG dejaba las capas fuera de la vista sin decir por que.
+  const XmlNode *authidNode = sys->child(QStringLiteral("authid"));
+  const QString authid = authidNode ? authidNode->text().trimmed() : QString();
+  bool foreignAuthority = false;
   if (!authid.isEmpty())
   {
-    bool ok = false;
-    const int epsg = authid.toInt(&ok);
-    if (ok && epsg > 0)
-      return epsg;
+    const int colon = authid.indexOf(QLatin1Char(':'));
+    const QString authority = colon >= 0 ? authid.left(colon).trimmed() : QStringLiteral("EPSG");
+    if (authority.compare(QStringLiteral("EPSG"), Qt::CaseInsensitive) == 0)
+    {
+      bool ok = false;
+      const int epsg = (colon >= 0 ? authid.mid(colon + 1) : authid).trimmed().toInt(&ok);
+      if (ok && epsg > 0)
+        return epsg;
+    }
+    else
+    {
+      foreignAuthority = true;
+    }
   }
 
-  if (const XmlNode *srid = sys->child(QStringLiteral("srid")))
+  // `srid` repite el codigo de la autoridad: con una ajena no vale como EPSG.
+  if (!foreignAuthority)
   {
-    bool ok = false;
-    const int epsg = srid->text().trimmed().toInt(&ok);
-    if (ok && epsg > 0)
-      return epsg;
+    if (const XmlNode *srid = sys->child(QStringLiteral("srid")))
+    {
+      bool ok = false;
+      const int epsg = srid->text().trimmed().toInt(&ok);
+      if (ok && epsg > 0)
+        return epsg;
+    }
   }
 
-  // Ultimo recurso: resolver el WKT con GDAL/PROJ (algunos proyectos antiguos
-  // no escriben authid).
+  // Se resuelve por el WKT, que es lo que entiende PROJ. Si tampoco da un codigo
+  // EPSG se devuelve 0 y quien llama lo trata como SRC personalizado (se dibuja
+  // en EPSG:4326 y se avisa en la descripcion de la capa).
   if (const XmlNode *wkt = sys->child(QStringLiteral("wkt")))
   {
     OGRSpatialReference reference;
     if (reference.SetFromUserInput(wkt->text().trimmed().toUtf8().constData()) == OGRERR_NONE)
-    {
-      const char *code = reference.GetAuthorityCode(nullptr);
-      if (code)
-      {
-        bool ok = false;
-        const int epsg = QString::fromLatin1(code).toInt(&ok);
-        if (ok && epsg > 0)
-          return epsg;
-      }
-    }
+      return epsgCodeOf(reference);
   }
 
   return 0;

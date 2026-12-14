@@ -341,20 +341,7 @@ const OGRSpatialReference *RasterLayer::spatialRef() const
 int RasterLayer::crsEpsg() const
 {
   const OGRSpatialReference *srs = spatialRef();
-  if (!srs)
-    return 0;
-
-  const char *code = srs->GetAuthorityCode(nullptr);
-  if (code && *code)
-    return QString::fromUtf8(code).toInt();
-
-  std::unique_ptr<OGRSpatialReference> clone(srs->Clone());
-  if (!clone)
-    return 0;
-
-  clone->AutoIdentifyEPSG();
-  code = clone->GetAuthorityCode(nullptr);
-  return (code && *code) ? QString::fromUtf8(code).toInt() : 0;
+  return srs ? epsgCodeOf(*srs) : 0;
 }
 
 QString RasterLayer::crsDescription() const

@@ -6,10 +6,13 @@
 #include <QFileInfo>
 #include <QStringList>
 
+#include <memory>
+
 #include <gdal.h>
 #include <gdal_version.h>
 #include <cpl_conv.h>
 #include <cpl_error.h>
+#include <ogr_spatialref.h>
 #include <ogr_srs_api.h>
 
 namespace minigis
@@ -186,6 +189,39 @@ QStringList vectorDriverNames()
   }
   names.sort(Qt::CaseInsensitive);
   return names;
+}
+
+namespace
+{
+
+/** Codigo del nodo raiz, solo si su autoridad es EPSG. */
+int epsgCodeIfEpsg(const OGRSpatialReference &srs)
+{
+  const char *authority = srs.GetAuthorityName(nullptr);
+  const char *code = srs.GetAuthorityCode(nullptr);
+  if (!authority || !code || !*code)
+    return 0;
+  if (QString::fromUtf8(authority).compare(QStringLiteral("EPSG"), Qt::CaseInsensitive) != 0)
+    return 0;
+
+  bool ok = false;
+  const int epsg = QString::fromUtf8(code).toInt(&ok);
+  return ok && epsg > 0 ? epsg : 0;
+}
+
+} // namespace
+
+int epsgCodeOf(const OGRSpatialReference &srs)
+{
+  if (const int direct = epsgCodeIfEpsg(srs); direct > 0)
+    return direct;
+
+  std::unique_ptr<OGRSpatialReference> clone(srs.Clone());
+  if (!clone)
+    return 0;
+
+  clone->AutoIdentifyEPSG();
+  return epsgCodeIfEpsg(*clone);
 }
 
 } // namespace minigis

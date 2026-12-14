@@ -11,6 +11,7 @@
 
 #include "minigisgdalinit.h"
 #include "minigisqgisproject.h"
+#include "minigisvectorlayer.h"
 #include "minigisxmltree.h"
 #include "minigisziparchive.h"
 
@@ -19,6 +20,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+
+#include <ogr_spatialref.h>
 
 #include <cmath>
 #include <memory>
@@ -339,6 +342,111 @@ int main(int argc, char *argv[])
     if (projectSnapshotSignature(rasterBase) == rasterSignature)
       return fail(QStringLiteral("La firma no nota el cambio de recorte de percentiles"));
     std::printf("[OK] la firma detecta el cambio de recorte de percentiles\n");
+  }
+
+  // Una autoridad no EPSG (ESRI:102100) no puede convertirse en un EPSG: ese
+  // numero no existe en PROJ y la capa saldria fuera de la vista sin decir por que.
+  {
+    QTemporaryDir directory;
+    if (!directory.isValid())
+      return fail(QStringLiteral("No hay carpeta temporal para la prueba de SRC ajeno"));
+
+    const QString esriWkt = QStringLiteral(
+      "PROJCS[\"WGS_84_Pseudo-Mercator\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\","
+      "SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],"
+      "UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Mercator_Auxiliary_Sphere\"],"
+      "PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],"
+      "PARAMETER[\"Central_Meridian\",0.0],PARAMETER[\"Standard_Parallel_1\",0.0],"
+      "PARAMETER[\"Auxiliary_Sphere_Type\",0.0],UNIT[\"Meter\",1.0]]");
+    const auto importable = [](int epsg) {
+      OGRSpatialReference srs;
+      return epsg > 0 && srs.importFromEPSG(epsg) == OGRERR_NONE;
+    };
+
+    // Proyecto QGIS con projectCrs/lienzo en ESRI:102100.
+    const QString srs = QStringLiteral(
+      "<spatialrefsys><srid>102100</srid><authid>ESRI:102100</authid><wkt>%1</wkt></spatialrefsys>")
+                          .arg(esriWkt);
+    const QString projectPath = directory.filePath(QStringLiteral("ajeno.qgs"));
+    QFile projectFile(projectPath);
+    if (!projectFile.open(QIODevice::WriteOnly))
+      return fail(QStringLiteral("No se pudo escribir el proyecto con SRC ajeno"));
+    projectFile.write(QStringLiteral("<qgis><projectCrs>%1</projectCrs><mapcanvas>"
+                                     "<destinationsrs>%1</destinationsrs></mapcanvas></qgis>")
+                        .arg(srs).toUtf8());
+    projectFile.close();
+
+    std::unique_ptr<QgisProject> project;
+    if (!QgisProject::load(projectPath, &project, &error))
+      return fail(QStringLiteral("No se pudo leer el proyecto con SRC ajeno: %1").arg(error.message));
+
+    if (project->crsEpsg() == 102100 || project->canvasEpsg() == 102100)
+      return fail(QStringLiteral("El codigo ESRI se uso como EPSG (%1)").arg(project->crsEpsg()));
+    if (!importable(project->canvasEpsg()))
+      return fail(QStringLiteral("El SRC del lienzo no existe en PROJ: %1").arg(project->canvasEpsg()));
+
+    // Al guardar tampoco puede aparecer un EPSG inventado.
+    ProjectSnapshot copy;
+    copy.crsEpsg = project->canvasEpsg();
+    copy.layers = project->layers();
+    const QString savedPath = directory.filePath(QStringLiteral("ajeno-copia.qgs"));
+    if (!project->save(savedPath, copy, &error))
+      return fail(QStringLiteral("No se pudo guardar el proyecto con SRC ajeno: %1").arg(error.message));
+    QFile savedFile(savedPath);
+    if (!savedFile.open(QIODevice::ReadOnly))
+      return fail(QStringLiteral("No se pudo releer el proyecto guardado"));
+    if (QString::fromUtf8(savedFile.readAll()).contains(QStringLiteral("EPSG:102100")))
+      return fail(QStringLiteral("El proyecto guardado inventa un EPSG:102100"));
+
+    // Un .prj con autoridad ESRI tampoco puede reportarse como EPSG.
+    const QString shapefileDir =
+      QDir(QFileInfo(source).absolutePath()).absoluteFilePath(QStringLiteral("../shapefiles"));
+    if (QFileInfo::exists(QDir(shapefileDir).absoluteFilePath(QStringLiteral("cities.shp"))))
+    {
+      for (const char *extension : {"shp", "shx", "dbf"})
+      {
+        const QString name = QStringLiteral("esri.") + QString::fromLatin1(extension);
+        if (!QFile::copy(QDir(shapefileDir).absoluteFilePath(QStringLiteral("cities.") + QString::fromLatin1(extension)),
+                         directory.filePath(name)))
+          return fail(QStringLiteral("No se pudo copiar %1").arg(name));
+      }
+      QFile prj(directory.filePath(QStringLiteral("esri.prj")));
+      if (!prj.open(QIODevice::WriteOnly))
+        return fail(QStringLiteral("No se pudo escribir el .prj de prueba"));
+      prj.write(esriWkt.toUtf8());
+      prj.close();
+
+      Error layerError;
+      const std::shared_ptr<VectorLayer> layer =
+        VectorLayer::open(directory.filePath(QStringLiteral("esri.shp")), &layerError);
+      if (!layer)
+        return fail(QStringLiteral("No se pudo abrir el shapefile con SRC ESRI: %1").arg(layerError.message));
+      if (layer->crsEpsg() == 102100 || layer->crsDescription().contains(QStringLiteral("EPSG:102100")))
+        return fail(QStringLiteral("El .prj con autoridad ESRI se reporta como EPSG:102100"));
+    }
+
+    // El resolutor comun (lo usan vectores y raster): con una autoridad ESRI en el
+    // propio SRS no puede devolver ese numero como EPSG.
+    QString esriAuthorised = esriWkt;
+    esriAuthorised.chop(1);
+    esriAuthorised += QStringLiteral(",AUTHORITY[\"ESRI\",\"102100\"]]");
+    OGRSpatialReference esriSrs;
+    if (esriSrs.SetFromUserInput(esriAuthorised.toUtf8().constData()) == OGRERR_NONE)
+    {
+      const char *rawCode = esriSrs.GetAuthorityCode(nullptr);
+      const char *rawName = esriSrs.GetAuthorityName(nullptr);
+      const bool carriesEsriCode =
+        rawCode && rawName && QString::fromLatin1(rawCode) == QStringLiteral("102100")
+        && QString::fromLatin1(rawName).compare(QStringLiteral("ESRI"), Qt::CaseInsensitive) == 0;
+      if (carriesEsriCode)
+      {
+        if (epsgCodeOf(esriSrs) == 102100)
+          return fail(QStringLiteral("epsgCodeOf acepta un codigo ESRI como EPSG"));
+        std::printf("[OK] epsgCodeOf no acepta un codigo ESRI como EPSG\n");
+      }
+    }
+
+    std::printf("[OK] SRC con autoridad no EPSG: no se inventa un codigo EPSG\n");
   }
 
   // Save-As a otra carpeta: la ruta se reescribe, pero las claves del datasource
