@@ -3114,6 +3114,33 @@ int checkRaster(const QStringList &layerPaths, const QSize &size, bool asJson)
           QStringLiteral("%1 pixeles negros").arg(blackPixels));
   }
 
+  // --- 6) Precision del dialogo de estilo --------------------------------
+  // Los controles muestran menos decimales que los que puede tener un proyecto.
+  // Aceptar el dialogo sin tocar un campo no debe reescribirlo redondeado.
+  if (demLayer)
+  {
+    RasterStyle precise = demLayer->style();
+    precise.stretch = RasterStyle::Stretch::PercentClip;
+    precise.percentLow = 12.345678901234;
+    precise.percentHigh = 88.765432109876;
+    precise.useCustomRange = true;
+    precise.minValue = 0.1234567890123;
+    precise.maxValue = 321.987654321;
+
+    RasterStyleDialog dialog(demLayer->name(), demLayer->bandLabels(), precise, nullptr);
+    const RasterStyle accepted = dialog.style();
+    const bool preserved = accepted.percentLow == precise.percentLow
+                           && accepted.percentHigh == precise.percentHigh
+                           && accepted.minValue == precise.minValue
+                           && accepted.maxValue == precise.maxValue;
+    check(QStringLiteral("el dialogo no redondea los valores que no se tocan"), preserved,
+          QStringLiteral("percentiles %1-%2, rango %3-%4")
+            .arg(accepted.percentLow, 0, 'g', 15)
+            .arg(accepted.percentHigh, 0, 'g', 15)
+            .arg(accepted.minValue, 0, 'g', 15)
+            .arg(accepted.maxValue, 0, 'g', 15));
+  }
+
   if (asJson)
   {
     QJsonObject root;

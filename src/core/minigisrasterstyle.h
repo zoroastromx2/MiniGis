@@ -2,8 +2,6 @@
 
 #include <QString>
 
-#include <cmath>
-
 namespace minigis
 {
 
@@ -79,18 +77,14 @@ struct RasterStyle
 
 /**
  * Normaliza un porcentaje de recorte. El proyecto guarda la fraccion 0..1 y al
- * leerla se multiplica por 100 (`0.02 -> 2.0000000000000004`): redondear a esta
- * precision absorbe el ruido de la conversion para que guardar y releer deje el
- * proyecto limpio. No limita la precision del dialogo; lo usan el lector y la
- * firma de "modificado", asi que la precision se cambia SOLO aqui.
- *
- * shortcut: 6 decimales de porcentaje (0,000001 %); suficiente de sobra para un
- * recorte y holgado frente al ruido del ida y vuelta. Si algun dia hace falta
- * mas, se sube el factor de las dos lineas y nada mas.
+ * leerla se multiplica por 100 (`0.02 -> 2.0000000000000004`): redondear a 15
+ * cifras significativas absorbe ese ruido de 1 ulp sin truncar ningun valor real,
+ * de modo que guardar y releer deja el proyecto limpio y no se pierde precision.
+ * Lo usan el lector y la firma de "modificado", asi que el criterio es uno solo.
  */
 inline double normalizedCutPercent(double percent)
 {
-  return std::round(percent * 1.0e6) / 1.0e6;
+  return QString::number(percent, 'g', 15).toDouble();
 }
 
 } // namespace minigis

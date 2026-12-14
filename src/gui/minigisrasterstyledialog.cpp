@@ -11,6 +11,8 @@
 #include <QSlider>
 #include <QVBoxLayout>
 
+#include <cmath>
+
 namespace minigis
 {
 namespace
@@ -29,6 +31,35 @@ void addStretchItem(QComboBox *combo, const QString &text, RasterStyle::Stretch 
 int dataFor(const QComboBox *combo)
 {
   return combo->currentData().toInt();
+}
+
+/**
+ * Valor que muestra un `QDoubleSpinBox` para `original` sin haberlo tocado: el
+ * control redondea a sus decimales. Lo usan los campos numericos para distinguir
+ * "no lo he tocado" de "lo he puesto a ese valor".
+ */
+double displayedValue(const QDoubleSpinBox *spin, double original)
+{
+  const double scale = std::pow(10.0, spin->decimals());
+  return std::round(original * scale) / scale;
+}
+
+/**
+ * Valor del control, salvo que siga mostrando el redondeo del original: en ese
+ * caso se conserva el original. Asi abrir el dialogo (para cambiar la opacidad,
+ * por ejemplo) y aceptar no reescribe con menos decimales un valor leido del
+ * proyecto.
+ *
+ * shortcut: no se puede fijar a mano el valor redondeado de un original mas
+ * preciso (se pone el siguiente: 12.3 -> 12.31). El techo real es la precision
+ * del control (1 decimal en los percentiles, 4 en el rango), que es la que el
+ * usuario ve mientras edita.
+ */
+double valueOrOriginal(const QDoubleSpinBox *spin, double original)
+{
+  const double shown = displayedValue(spin, original);
+  const double tolerance = std::abs(shown) * 1e-12 + 1e-12;
+  return std::abs(spin->value() - shown) <= tolerance ? original : spin->value();
 }
 
 } // namespace
@@ -238,10 +269,10 @@ RasterStyle RasterStyleDialog::style() const
 
   result.stretch = static_cast<RasterStyle::Stretch>(dataFor(mStretchCombo));
   result.useCustomRange = mCustomRangeCheck->isChecked();
-  result.minValue = mMinSpin->value();
-  result.maxValue = mMaxSpin->value();
-  result.percentLow = mPercentLowSpin->value();
-  result.percentHigh = mPercentHighSpin->value();
+  result.minValue = valueOrOriginal(mMinSpin, mStyle.minValue);
+  result.maxValue = valueOrOriginal(mMaxSpin, mStyle.maxValue);
+  result.percentLow = valueOrOriginal(mPercentLowSpin, mStyle.percentLow);
+  result.percentHigh = valueOrOriginal(mPercentHighSpin, mStyle.percentHigh);
 
   result.resampling = static_cast<RasterStyle::Resampling>(dataFor(mResamplingCombo));
   result.useNodata = mNoDataCheck->isChecked();

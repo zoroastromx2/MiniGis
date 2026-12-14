@@ -146,10 +146,10 @@ int main(int argc, char *argv[])
     else if (layer.name == QStringLiteral("orto"))
     {
       layer.raster.opacity = 50;
-      // Recorte de percentiles propio, con mas decimales que el dialogo actual:
-      // tiene que guardarse y releerse sin dejar el proyecto "modificado".
+      // Recorte con mas precision que la que muestra el dialogo: el proyecto
+      // tiene que conservarlo (y no quedar "modificado" tras guardar).
       layer.raster.stretch = RasterStyle::Stretch::PercentClip;
-      layer.raster.percentLow = 12.345678;
+      layer.raster.percentLow = 12.345678901234;
       layer.raster.percentHigh = 90.0;
     }
   }
@@ -214,7 +214,7 @@ int main(int argc, char *argv[])
     {
       rasterOk = layer.raster.opacity == 50
                  && layer.raster.stretch == RasterStyle::Stretch::PercentClip
-                 && std::abs(layer.raster.percentLow - 12.345678) < 1e-6
+                 && std::abs(layer.raster.percentLow - 12.345678901234) < 1e-9
                  && std::abs(layer.raster.percentHigh - 90.0) < 1e-9;
     }
     else if (layer.name == QStringLiteral("parcels_utm30"))
