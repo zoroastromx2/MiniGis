@@ -1,5 +1,6 @@
 #include "minigiscrs.h"
 
+#include <QCryptographicHash>
 #include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
@@ -40,6 +41,16 @@ QString crsDefinition(int crsId)
 
   QMutexLocker locker(&gCustomMutex);
   return gCustomCrs.value(crsId);
+}
+
+QString crsCacheKey(const QString &definition)
+{
+  const QString trimmed = definition.trimmed();
+  if (trimmed.isEmpty())
+    return QString();
+
+  return QString::fromLatin1(
+    QCryptographicHash::hash(trimmed.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
 }
 
 QString crsLabel(int crsId)

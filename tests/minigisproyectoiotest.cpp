@@ -453,6 +453,20 @@ int main(int argc, char *argv[])
       }
     }
 
+    // La clave de cache de un SRC sale de su DEFINICION, no del id de sesion:
+    // dos SRC propios distintos no comparten clave, la misma da siempre la
+    // misma, y sin definicion no hay clave.
+    QString otherWkt = esriWkt;
+    otherWkt.replace(QStringLiteral("\"Central_Meridian\",0.0"),
+                     QStringLiteral("\"Central_Meridian\",3.0"));
+    if (otherWkt == esriWkt)
+      return fail(QStringLiteral("La prueba de claves de SRC no cambio el WKT"));
+    if (crsCacheKey(esriWkt).isEmpty() || crsCacheKey(esriWkt) == crsCacheKey(QStringLiteral("EPSG:4326"))
+        || crsCacheKey(esriWkt) == crsCacheKey(otherWkt) || !crsCacheKey(QString()).isEmpty())
+      return fail(QStringLiteral("La clave de cache del SRC no distingue definiciones"));
+    if (crsCacheKey(esriWkt) != crsCacheKey(QStringLiteral(" ") + esriWkt + QStringLiteral(" ")))
+      return fail(QStringLiteral("La clave de cache del SRC no es estable para la misma definicion"));
+
     std::printf("[OK] SRC con autoridad no EPSG: no se inventa un codigo EPSG\n");
   }
 

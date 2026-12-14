@@ -171,8 +171,7 @@ QString isoNow()
 /** Comprueba el archivo lateral: misma version, SRC, factor y mismas hojas. */
 bool sidecarIsValid(const QString &jsonPath, const QString &tifPath, const QStringList &paths,
                     int destinationEpsg, int factor, MosaicReplicaState *state)
-{
-  QFile file(jsonPath);
+{  QFile file(jsonPath);
   if (!file.open(QIODevice::ReadOnly))
     return false;
 
@@ -184,7 +183,10 @@ bool sidecarIsValid(const QString &jsonPath, const QString &tifPath, const QStri
   const QJsonObject object = document.object();
   if (object.value(QStringLiteral("version")).toInt() != kReplicaVersion)
     return false;
-  if (object.value(QStringLiteral("epsg")).toInt() != destinationEpsg)
+  // Por definicion del SRC y no por su id: el id de un SRC propio solo vive en
+  // esta sesion, y la replica se reutiliza entre sesiones.
+  const QString crsKey = crsCacheKey(crsDefinition(destinationEpsg));
+  if (object.value(QStringLiteral("crs")).toString() != crsKey)
     return false;
   if (object.value(QStringLiteral("factor")).toInt() != factor)
     return false;
@@ -240,7 +242,7 @@ void writeSidecar(const QString &jsonPath, const QString &key, const MosaicRepli
   QJsonObject object;
   object.insert(QStringLiteral("version"), kReplicaVersion);
   object.insert(QStringLiteral("key"), key);
-  object.insert(QStringLiteral("epsg"), destinationEpsg);
+  object.insert(QStringLiteral("crs"), crsCacheKey(crsDefinition(destinationEpsg)));
   object.insert(QStringLiteral("factor"), factor);
   object.insert(QStringLiteral("width"), state.pixels.width());
   object.insert(QStringLiteral("height"), state.pixels.height());
@@ -312,7 +314,11 @@ QString MosaicReplica::cacheKey(const QStringList &paths, int destinationEpsg,
   QCryptographicHash hash(QCryptographicHash::Sha256);
   hash.addData(QByteArrayLiteral("minigis-mosaico-"));
   hash.addData(QByteArray::number(kReplicaVersion));
-  hash.addData(QByteArray::number(destinationEpsg));
+  // La clave va por el SRC (su definicion), no por el id de la sesion: asi la
+  // misma vista reutiliza la replica al reabrir el proyecto y dos SRC propios
+  // distintos nunca comparten archivo.
+  const QString crsKey = crsCacheKey(crsDefinition(destinationEpsg));
+  hash.addData(crsKey.isEmpty() ? QByteArray::number(destinationEpsg) : crsKey.toUtf8());
   hash.addData(QByteArray::number(options.factor));
 
   std::vector<QByteArray> descriptions;

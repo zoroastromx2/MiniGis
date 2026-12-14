@@ -17,6 +17,11 @@ namespace minigis
  * da un id sintetico estable. El id no se guarda en ningun archivo: el proyecto
  * conserva su WKT y se vuelve a registrar al abrirlo.
  *
+ * El id es de la sesion (dos WKT que choquen en el hash reciben ids distintos
+ * segun el orden en que se registran). Por eso NADA persistente debe indexarse
+ * por el id: para una cache en disco se usa `crsCacheKey`, que sale de la
+ * definicion.
+ *
  * El id sintetico es siempre positivo (los `> 0` que distinguen "hay SRC" de
  * "desconocido" siguen valiendo) y mayor que cualquier EPSG real.
  */
@@ -30,6 +35,14 @@ int epsgOfCrs(int crsId);
 
 /** Definicion que entiende PROJ: "EPSG:4326" o el WKT del id sintetico. */
 QString crsDefinition(int crsId);
+
+/**
+ * Clave estable de un SRC para cache en disco (replicas de mosaico), calculada
+ * de su DEFINICION. Vacia si no hay definicion. El id sintetico solo vive en la
+ * sesion, asi que no interviene: dos SRC distintos nunca comparten clave y el
+ * mismo SRC da la misma clave al reabrir el proyecto.
+ */
+QString crsCacheKey(const QString &definition);
 
 /** Texto para el usuario: "EPSG:4326" o "SRC propio (sin codigo EPSG)". */
 QString crsLabel(int crsId);
