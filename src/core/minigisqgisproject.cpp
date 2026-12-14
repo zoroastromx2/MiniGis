@@ -1,5 +1,6 @@
 #include "minigisqgisproject.h"
 
+#include "minigiscrs.h"
 #include "minigisgdalinit.h"
 #include "minigisqgissymbology.h"
 #include "minigisziparchive.h"
@@ -98,11 +99,8 @@ int epsgFromSrs(const XmlNode *container)
 
 bool isGeographicEpsg(int epsg)
 {
-  if (epsg <= 0)
-    return false;
   OGRSpatialReference reference;
-  const QByteArray definition = QStringLiteral("EPSG:%1").arg(epsg).toUtf8();
-  if (reference.SetFromUserInput(definition.constData()) != OGRERR_NONE)
+  if (!setSpatialReference(epsg, &reference))
     return false;
   return reference.IsGeographic() == 1;
 }
@@ -123,7 +121,7 @@ bool transformRectangle(const QString &sourceWkt, const QString &destinationDefi
 
 bool transformRectangle(const QString &sourceWkt, int destinationEpsg, Rectangle *rectangle)
 {
-  return transformRectangle(sourceWkt, QStringLiteral("EPSG:%1").arg(destinationEpsg), rectangle);
+  return transformRectangle(sourceWkt, crsDefinition(destinationEpsg), rectangle);
 }
 
 /**
@@ -867,33 +865,39 @@ bool QgisProject::load(const QString &path, std::unique_ptr<QgisProject> *projec
   }
   loaded->mProjectEpsg = projectEpsg;
 
-  // El lienzo puede usar un SRC distinto del proyecto. Si ninguno de los dos
-  // tiene codigo EPSG (proyectos con WKT propio), se dibuja en EPSG:4326 y se
-  // transforma el encuadre: las capas se reproyectan igual que en QGIS.
+  // El lienzo puede usar un SRC distinto del proyecto. Si su WKT no tiene codigo
+  // EPSG se registra como SRC propio: las capas se reproyectan A EL (no a 4326,
+  // que era una aproximacion que ni siquiera conservaba la proyeccion del
+  // proyecto). El id sintetico es la clave de las cache; el WKT se conserva en el
+  // documento y se vuelve a registrar al abrir.
   int canvasEpsg = projectEpsg;
+  int canvasSrsEpsg = projectEpsg;
   QString canvasWkt = projectEpsg > 0 ? QString() : projectWkt;
-  int extentEpsg = canvasEpsg;
-  QString extentWkt = canvasWkt;
+  if (canvasEpsg <= 0 && !projectWkt.isEmpty())
+    canvasEpsg = registerCustomCrs(projectWkt);
 
   if (const XmlNode *mapCanvas = loaded->mDocument.child(QStringLiteral("mapcanvas")))
   {
     if (const XmlNode *destination = mapCanvas->child(QStringLiteral("destinationsrs")))
     {
       const int epsg = epsgFromSrs(destination);
+      const QString destinationWkt = wktFromSrs(destination);
       if (epsg > 0)
       {
         canvasEpsg = epsg;
-        extentEpsg = epsg;
+        canvasSrsEpsg = epsg;
         canvasWkt.clear();
-        extentWkt.clear();
       }
-      else
+      else if (!destinationWkt.isEmpty())
       {
-        canvasWkt = wktFromSrs(destination);
-        extentWkt = canvasWkt;
+        canvasSrsEpsg = 0;
+        canvasWkt = destinationWkt;
+        canvasEpsg = registerCustomCrs(destinationWkt);
       }
     }
 
+    // El encuadre del `<mapcanvas>` esta en el SRC del lienzo, que es el de
+    // dibujo: se usa tal cual (antes se pasaba a 4326 porque alli se dibujaba).
     double xmin = 0.0;
     double ymin = 0.0;
     double xmax = 0.0;
@@ -902,19 +906,11 @@ bool QgisProject::load(const QString &path, std::unique_ptr<QgisProject> *projec
     if (extent && readNumber(extent, QStringLiteral("xmin"), &xmin) && readNumber(extent, QStringLiteral("ymin"), &ymin)
         && readNumber(extent, QStringLiteral("xmax"), &xmax) && readNumber(extent, QStringLiteral("ymax"), &ymax))
     {
-      Rectangle candidate(xmin, ymin, xmax, ymax);
-      if (candidate.isValid() && extentEpsg <= 0 && !extentWkt.isEmpty())
-      {
-        if (transformRectangle(extentWkt, 4326, &candidate))
-          extentEpsg = 4326;
-        else
-          candidate = Rectangle();
-      }
-
+      const Rectangle candidate(xmin, ymin, xmax, ymax);
       if (candidate.isValid())
       {
         loaded->mExtent = candidate;
-        loaded->mExtentEpsg = extentEpsg > 0 ? extentEpsg : 4326;
+        loaded->mExtentEpsg = canvasEpsg > 0 ? canvasEpsg : 4326;
         loaded->mHasExtent = true;
       }
     }
@@ -942,16 +938,19 @@ bool QgisProject::load(const QString &path, std::unique_ptr<QgisProject> *projec
       if (ok && yOk && xMaxOk && yMaxOk)
       {
         Rectangle candidate(xmin, ymin, xmax, ymax);
-        int epsg = epsgFromSrs(defaultExtent);
-        QString wkt = epsg > 0 ? QString() : wktFromSrs(defaultExtent);
-        if (candidate.isValid() && epsg <= 0 && !wkt.isEmpty() && transformRectangle(wkt, 4326, &candidate))
-          epsg = 4326;
+        const int epsg = epsgFromSrs(defaultExtent);
+        const QString definition =
+          epsg > 0 ? QStringLiteral("EPSG:%1").arg(epsg) : wktFromSrs(defaultExtent);
+        // La vista por defecto puede estar en otro SRC: se lleva al del lienzo.
+        if (candidate.isValid() && !definition.isEmpty() && definition != crsDefinition(canvasEpsg)
+            && !transformRectangle(definition, crsDefinition(canvasEpsg), &candidate))
+          candidate.setNull();
 
         if (candidate.isValid())
         {
           loaded->mExtent = candidate;
           loaded->mHasExtent = true;
-          loaded->mExtentEpsg = epsg > 0 ? epsg : 4326;
+          loaded->mExtentEpsg = canvasEpsg > 0 ? canvasEpsg : 4326;
         }
       }
     }
@@ -960,7 +959,7 @@ bool QgisProject::load(const QString &path, std::unique_ptr<QgisProject> *projec
   loaded->mCanvasEpsg = canvasEpsg > 0 ? canvasEpsg : (loaded->mHasExtent ? loaded->mExtentEpsg : 4326);
   if (loaded->mCanvasEpsg <= 0)
     loaded->mCanvasEpsg = 4326;
-  loaded->mCanvasSrsEpsg = canvasEpsg;
+  loaded->mCanvasSrsEpsg = canvasSrsEpsg;
   loaded->mCanvasSrsWkt = canvasWkt;
 
   QVector<TreeLeaf> leaves;
@@ -1196,14 +1195,16 @@ bool QgisProject::save(const QString &targetPath, const ProjectSnapshot &snapsho
   {
     const QString storedDefinition = mCanvasSrsEpsg > 0 ? QStringLiteral("EPSG:%1").arg(mCanvasSrsEpsg)
                                                         : mCanvasSrsWkt;
+    const QString sourceDefinition = crsDefinition(effective.crsEpsg);
     if (storedDefinition.isEmpty())
     {
       effective.hasExtent = false;
     }
-    else if (!(mCanvasSrsEpsg > 0 && effective.crsEpsg == mCanvasSrsEpsg))
+    else if (sourceDefinition != storedDefinition)
     {
+      // El encuadre se guarda en el SRC del `<mapcanvas>`; si el lienzo se dibujo
+      // en otro (o el SRC es propio y no tiene EPSG) se transforma antes.
       Rectangle converted = effective.extent;
-      const QString sourceDefinition = QStringLiteral("EPSG:%1").arg(effective.crsEpsg);
       if (transformRectangle(sourceDefinition, storedDefinition, &converted))
         effective.extent = converted;
       else

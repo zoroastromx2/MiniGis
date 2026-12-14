@@ -1,5 +1,6 @@
 #include "minigismosaicreplica.h"
 
+#include "minigiscrs.h"
 #include "minigisrasterlayer.h"
 #include "minigismosaiclayer.h"
 
@@ -432,12 +433,11 @@ MosaicReplicaState MosaicReplica::preparePaths(const QStringList &paths, int des
   do
   {
     OGRSpatialReference destinationSrs;
-    if (destinationSrs.importFromEPSG(destinationEpsg) != OGRERR_NONE)
+    if (!setSpatialReference(destinationEpsg, &destinationSrs))
     {
-      state.message = QStringLiteral("SRC de destino no valido (EPSG:%1).").arg(destinationEpsg);
+      state.message = QStringLiteral("SRC de destino no valido (id %1).").arg(destinationEpsg);
       break;
     }
-    destinationSrs.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
     if (destinationSrs.exportToWkt(&destinationWkt) != OGRERR_NONE || !destinationWkt)
     {

@@ -1,5 +1,6 @@
 #include "minigisgeometrystore.h"
 
+#include "minigiscrs.h"
 #include "minigisgeometryhit.h"
 #include "minigisshapefileindex.h"
 #include "minigisvectorlayer.h"
@@ -669,10 +670,7 @@ std::shared_ptr<GeometryStore> GeometryStore::build(
 
   // --- Reproyeccion a la salida: se prepara una sola vez --------------------
   OGRSpatialReference destination;
-  const bool hasDestination =
-    (destinationEpsg > 0) && (destination.importFromEPSG(destinationEpsg) == OGRERR_NONE);
-  if (hasDestination)
-    destination.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  const bool hasDestination = setSpatialReference(destinationEpsg, &destination);
 
   std::unique_ptr<OGRSpatialReference> sourceClone;
   bool reprojected = false;
@@ -1051,10 +1049,7 @@ std::shared_ptr<GeometryStore> GeometryStore::buildEnvelopeIndex(
 
   // Envolventes y reproyeccion de la capa completa (barata: 4 puntos por elemento).
   OGRSpatialReference destination;
-  const bool hasDestination =
-    (destinationEpsg > 0) && (destination.importFromEPSG(destinationEpsg) == OGRERR_NONE);
-  if (hasDestination)
-    destination.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  const bool hasDestination = setSpatialReference(destinationEpsg, &destination);
 
   std::unique_ptr<OGRSpatialReference> sourceClone;
   if (const OGRSpatialReference *source = layer.spatialRef())

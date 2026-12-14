@@ -1,5 +1,6 @@
 #include "minigisidentify.h"
 
+#include "minigiscrs.h"
 #include "minigisgeometryhit.h"
 #include "minigisgeometrystore.h"
 #include "minigisvectorlayer.h"
@@ -63,9 +64,8 @@ private:
 std::unique_ptr<OGRSpatialReference> traditionalSrs(int epsg)
 {
   auto srs = std::make_unique<OGRSpatialReference>();
-  if (srs->importFromEPSG(epsg) != OGRERR_NONE)
+  if (!setSpatialReference(epsg, srs.get()))
     return nullptr;
-  srs->SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
   return srs;
 }
 

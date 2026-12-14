@@ -11,6 +11,7 @@
 
 #include "minigisgdalinit.h"
 #include "minigisqgisproject.h"
+#include "minigiscrs.h"
 #include "minigisvectorlayer.h"
 #include "minigisxmltree.h"
 #include "minigisziparchive.h"
@@ -373,8 +374,7 @@ int main(int argc, char *argv[])
       return fail(QStringLiteral("No se pudo escribir el proyecto con SRC ajeno"));
     projectFile.write(QStringLiteral("<qgis><projectCrs>%1</projectCrs><mapcanvas>"
                                      "<destinationsrs>%1</destinationsrs></mapcanvas></qgis>")
-                        .arg(srs).toUtf8());
-    projectFile.close();
+                        .arg(srs).toUtf8());    projectFile.close();
 
     std::unique_ptr<QgisProject> project;
     if (!QgisProject::load(projectPath, &project, &error))
@@ -382,8 +382,15 @@ int main(int argc, char *argv[])
 
     if (project->crsEpsg() == 102100 || project->canvasEpsg() == 102100)
       return fail(QStringLiteral("El codigo ESRI se uso como EPSG (%1)").arg(project->crsEpsg()));
-    if (!importable(project->canvasEpsg()))
-      return fail(QStringLiteral("El SRC del lienzo no existe en PROJ: %1").arg(project->canvasEpsg()));
+
+    // El lienzo se dibuja en el SRC del proyecto: un EPSG importable, o un SRC
+    // propio (id sintetico) que conserva el WKT. Nunca se cae a 4326.
+    const int canvas = project->canvasEpsg();
+    const bool precise = isSyntheticCrs(canvas) ? !crsDefinition(canvas).isEmpty() : importable(canvas);
+    if (!precise)
+      return fail(QStringLiteral("El SRC del lienzo no se puede usar: %1").arg(canvas));
+    if (isSyntheticCrs(canvas) && !crsDefinition(canvas).contains(QStringLiteral("WGS_84_Pseudo-Mercator")))
+      return fail(QStringLiteral("El lienzo no usa el WKT del proyecto: %1").arg(crsDefinition(canvas)));
 
     // Al guardar tampoco puede aparecer un EPSG inventado.
     ProjectSnapshot copy;
@@ -522,12 +529,13 @@ int main(int argc, char *argv[])
     std::unique_ptr<QgisProject> local;
     if (!QgisProject::load(localProject, &local, &error))
       return fail(QStringLiteral("No se pudo leer el proyecto con SRC local: %1").arg(error.message));
-    if (local->crsEpsg() != 0 || local->canvasEpsg() != 4326)
-      return fail(QStringLiteral("El SRC local no se detecto como personalizado (crs=%1 canvas=%2)")
+    if (local->crsEpsg() != 0 || !isSyntheticCrs(local->canvasEpsg()))
+      return fail(QStringLiteral("El SRC local no se detecto como propio (crs=%1 canvas=%2)")
                     .arg(local->crsEpsg())
                     .arg(local->canvasEpsg()));
-    if (!local->hasExtent() || local->extent().width() <= 0.01 || local->extent().height() <= 0.01)
-      return fail(QStringLiteral("El encuadre del SRC local no se transformo a grados"));
+    // El encuadre esta en el SRC del lienzo (metros), no convertido a grados.
+    if (!local->hasExtent() || local->extent().width() < 1000.0 || local->extent().height() < 1000.0)
+      return fail(QStringLiteral("El encuadre del SRC local no esta en sus unidades (metros)"));
 
     ProjectSnapshot localSnapshot;
     localSnapshot.crsEpsg = local->canvasEpsg();
@@ -542,7 +550,7 @@ int main(int argc, char *argv[])
     std::unique_ptr<QgisProject> localReloaded;
     if (!QgisProject::load(localTarget, &localReloaded, &error))
       return fail(QStringLiteral("No se pudo releer el proyecto con SRC local: %1").arg(error.message));
-    if (!localReloaded->hasExtent() || localReloaded->extent().width() <= 0.01)
+    if (!localReloaded->hasExtent() || localReloaded->extent().width() < 1000.0)
       return fail(QStringLiteral("El encuadre del SRC local se perdio al guardar"));
     if (std::abs(localReloaded->extent().width() - local->extent().width()) > local->extent().width() * 0.01)
       return fail(QStringLiteral("El encuadre del SRC local cambio demasiado al guardar (%1 -> %2)")

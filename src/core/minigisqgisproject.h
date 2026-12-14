@@ -139,7 +139,11 @@ public:
   QString qgsEntryName() const { return mQgsEntryName; }
 
   int crsEpsg() const { return mProjectEpsg; }
-  /** SRC del lienzo del proyecto (`<mapcanvas><destinationsrs>`), o el del proyecto. */
+  /**
+   * SRC del lienzo para dibujar (`<mapcanvas><destinationsrs>`), o el del
+   * proyecto. Puede ser un id sintetico (`minigiscrs.h`) cuando el SRC del
+   * proyecto es un WKT sin codigo EPSG: el lienzo se dibuja en ESE SRC.
+   */
   int canvasEpsg() const { return mCanvasEpsg; }
 
   bool hasExtent() const { return mHasExtent; }

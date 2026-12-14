@@ -4,6 +4,8 @@
 
 set(MINIGIS_CORE_SRCS
   minigiserror.h
+  minigiscrs.h
+  minigiscrs.cpp
   minigisgdalinit.h
   minigisgdalinit.cpp
   minigisruntimedlls.h

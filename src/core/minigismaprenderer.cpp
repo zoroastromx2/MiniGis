@@ -1,5 +1,6 @@
 #include "minigismaprenderer.h"
 
+#include "minigiscrs.h"
 #include "minigisstyle.h"
 #include "minigisvectorlayer.h"
 
@@ -236,9 +237,7 @@ void MapRenderer::paintLayer(QPainter &painter, const MapToPixel &transform, con
 
   // SRC de destino en orden GIS tradicional (lon, lat / este, norte).
   OGRSpatialReference destination;
-  const bool hasDestination = (mDestinationEpsg > 0) && (destination.importFromEPSG(mDestinationEpsg) == OGRERR_NONE);
-  if (hasDestination)
-    destination.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+  const bool hasDestination = setSpatialReference(mDestinationEpsg, &destination);
 
   // SRC de origen: se clona para no alterar el de la capa.
   std::unique_ptr<OGRSpatialReference> sourceClone;

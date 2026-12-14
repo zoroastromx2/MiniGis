@@ -1,5 +1,6 @@
 #include "minigisrasterlayer.h"
 
+#include "minigiscrs.h"
 #include "minigisgdalinit.h"
 
 #include <QDir>
@@ -389,9 +390,8 @@ Rectangle RasterLayer::extentInEpsg(int destinationEpsg) const
     return mExtent;
 
   OGRSpatialReference destination;
-  if (destination.importFromEPSG(destinationEpsg) != OGRERR_NONE)
+  if (!setSpatialReference(destinationEpsg, &destination))
     return mExtent;
-  destination.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
   std::unique_ptr<OGRSpatialReference> sourceClone(source->Clone());
   if (!sourceClone)
@@ -514,8 +514,11 @@ const RasterLayer::View *RasterLayer::viewForEpsg(int destinationEpsg, double pi
   if (!mDatasetHandle || !mHasGeoTransform)
     return nullptr;
 
+  // Mismo SRC que el archivo: no hay nada que reproyectar. Solo se puede afirmar
+  // por codigo EPSG; si el archivo declara un SRS sin codigo (o ajeno), se
+  // reproyecta igualmente con el SRS que trae el dataset.
   const int nativeEpsg = crsEpsg();
-  if (nativeEpsg <= 0 || destinationEpsg <= 0 || nativeEpsg == destinationEpsg)
+  if (destinationEpsg <= 0 || (nativeEpsg > 0 && nativeEpsg == destinationEpsg))
     return &mNativeView;
 
   const auto cached = mWarpedViews.find(destinationEpsg);
@@ -538,12 +541,11 @@ const RasterLayer::View *RasterLayer::viewForEpsg(int destinationEpsg, double pi
 
   const QString sourceWkt = crsWkt();
   if (sourceWkt.isEmpty())
-    return nullptr;
+    return &mNativeView; // sin SRS declarado: se dibuja donde dice su geotransformacion
 
   OGRSpatialReference destination;
-  if (destination.importFromEPSG(destinationEpsg) != OGRERR_NONE)
+  if (!setSpatialReference(destinationEpsg, &destination))
     return nullptr;
-  destination.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
 
   char *destinationWkt = nullptr;
   if (destination.exportToWkt(&destinationWkt) != OGRERR_NONE || !destinationWkt)

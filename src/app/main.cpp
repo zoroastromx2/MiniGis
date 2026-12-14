@@ -65,6 +65,7 @@ constexpr unsigned int kUtf8CodePage = 65001;
 #include "minigisgdalinit.h"
 #include "minigisaboutdialog.h"
 #include "minigisconnections.h"
+#include "minigiscrs.h"
 #include "minigisgeometrystore.h"
 #include "minigisgridrenderer.h"
 #include "minigisidentify.h"
@@ -742,7 +743,9 @@ QJsonObject projectInfoJson(const QgisProject &project)
   projectObject.insert(QStringLiteral("path"), QDir::toNativeSeparators(project.path()));
   projectObject.insert(QStringLiteral("container"), project.isCompressed() ? QStringLiteral("qgz") : QStringLiteral("qgs"));
   projectObject.insert(QStringLiteral("crsEpsg"), project.crsEpsg());
-  projectObject.insert(QStringLiteral("canvasEpsg"), project.canvasEpsg());
+  // Un SRC propio (WKT sin EPSG) se dibuja con un id sintetico interno; al JSON
+  // solo sale lo que un script puede usar: el EPSG, o 0 si no lo hay.
+  projectObject.insert(QStringLiteral("canvasEpsg"), epsgOfCrs(project.canvasEpsg()));
   projectObject.insert(QStringLiteral("layerCount"), project.declaredLayerCount());
   projectObject.insert(QStringLiteral("available"), static_cast<int>(project.layers().size()));
   if (project.hasExtent())
@@ -753,7 +756,7 @@ QJsonObject projectInfoJson(const QgisProject &project)
     extent.insert(QStringLiteral("xmax"), project.extent().xMax());
     extent.insert(QStringLiteral("ymax"), project.extent().yMax());
     projectObject.insert(QStringLiteral("extent"), extent);
-    projectObject.insert(QStringLiteral("extentEpsg"), project.extentEpsg());
+    projectObject.insert(QStringLiteral("extentEpsg"), epsgOfCrs(project.extentEpsg()));
   }
   root.insert(QStringLiteral("project"), projectObject);
 
@@ -808,16 +811,16 @@ QString projectInfoText(const QgisProject &project)
   if (project.crsEpsg() > 0)
     lines << QStringLiteral("SRC        : EPSG:%1").arg(project.crsEpsg());
   else
-    lines << QStringLiteral("SRC        : personalizado (sin codigo EPSG); se dibuja en EPSG:%1")
-                 .arg(project.canvasEpsg());
+    lines << QStringLiteral("SRC        : personalizado (sin codigo EPSG); se dibuja en %1")
+                 .arg(crsLabel(project.canvasEpsg()));
   if (project.hasExtent())
   {
-    lines << QStringLiteral("Extension  : %1, %2, %3, %4 (EPSG:%5)")
+    lines << QStringLiteral("Extension  : %1, %2, %3, %4 (%5)")
                .arg(QString::number(project.extent().xMin(), 'f', 2),
                     QString::number(project.extent().yMin(), 'f', 2),
                     QString::number(project.extent().xMax(), 'f', 2),
-                    QString::number(project.extent().yMax(), 'f', 2))
-               .arg(project.extentEpsg());
+                    QString::number(project.extent().yMax(), 'f', 2),
+                    crsLabel(project.extentEpsg()));
   }
   lines << QStringLiteral("Capas      : %1 declaradas, %2 disponibles")
              .arg(project.declaredLayerCount())
@@ -2576,7 +2579,7 @@ int checkLayers(const QStringList &layerPaths, bool asJson)
     check(QStringLiteral("el encuadre inicial incluye todas las capas del archivo"),
           outsideView.isEmpty(),
           outsideView.isEmpty()
-            ? QStringLiteral("vista %1 (EPSG:%2)").arg(view.toString()).arg(window.canvas()->destinationEpsg())
+            ? QStringLiteral("vista %1 (%2)").arg(view.toString(), crsLabel(window.canvas()->destinationEpsg()))
             : QStringLiteral("fuera de la vista: %1 (vista %2)").arg(outsideView.join(QStringLiteral(", ")),
                                                                      view.toString()));
   }
@@ -3114,7 +3117,33 @@ int checkRaster(const QStringList &layerPaths, const QSize &size, bool asJson)
           QStringLiteral("%1 pixeles negros").arg(blackPixels));
   }
 
-  // --- 6) Precision del dialogo de estilo --------------------------------
+  // --- 6) Destino con SRC propio (WKT sin codigo EPSG) --------------------
+  // El lienzo puede dibujarse en un SRC que no es EPSG (un proyecto con WKT
+  // propio). Aqui se comprueba que el raster se reproyecta a el, en lugar de
+  // quedarse sin dibujar o pintarse en sus coordenadas de origen.
+  if (demLayer)
+  {
+    const QString mercator = QStringLiteral(
+      "PROJCS[\"WGS_84_Pseudo-Mercator\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\","
+      "SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],"
+      "UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Mercator_Auxiliary_Sphere\"],"
+      "PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],"
+      "PARAMETER[\"Central_Meridian\",0.0],PARAMETER[\"Standard_Parallel_1\",0.0],"
+      "PARAMETER[\"Auxiliary_Sphere_Type\",0.0],UNIT[\"Meter\",1.0]]");
+    const int customEpsg = registerCustomCrs(mercator);
+    MapCanvas custom;
+    custom.setDestinationEpsg(customEpsg);
+    custom.resize(size);
+    custom.addRasterLayer(demLayer, false);
+    custom.setExtent(demLayer->extentInEpsg(customEpsg)
+                       .adjustedToAspect(double(size.width()) / double(size.height())));
+    const QImage customImage = custom.renderToImage(size, false);
+    const qint64 customPainted = countPaintedPixels(customImage);
+    check(QStringLiteral("un SRC de destino propio reproyecta el raster"), customPainted > 1000,
+          QStringLiteral("%1 pixeles pintados en %2").arg(customPainted).arg(crsLabel(customEpsg)));
+  }
+
+  // --- 7) Precision del dialogo de estilo --------------------------------
   // Los controles muestran menos decimales que los que puede tener un proyecto.
   // Aceptar el dialogo sin tocar un campo no debe reescribirlo redondeado.
   if (demLayer)
@@ -5041,7 +5070,7 @@ int checkProject(const QString &projectPath, bool asJson)
         vectorNames.join(QStringLiteral(", ")));
 
   check(QStringLiteral("SRC del lienzo"), window.canvas()->destinationEpsg() == 25830,
-        QStringLiteral("EPSG:%1").arg(window.canvas()->destinationEpsg()));
+        crsLabel(window.canvas()->destinationEpsg()));
 
   const Rectangle expectedExtent = seed->extent();
   const Rectangle view = window.canvas()->extent();
